@@ -42,6 +42,7 @@ import com.android.systemui.keyguard.ui.view.layout.sections.KeyguardSliceViewSe
 import com.android.systemui.keyguard.ui.view.layout.sections.KeyguardClockStyleSection
 import com.android.systemui.keyguard.ui.view.layout.sections.AODStyleSection
 import com.android.systemui.keyguard.ui.view.layout.sections.KeyguardWeatherViewSection
+import com.android.systemui.keyguard.ui.view.layout.sections.KeyguardWidgetViewSection
 import com.android.systemui.keyguard.ui.view.layout.sections.SmartspaceSection
 import java.util.Optional
 import javax.inject.Inject
@@ -79,6 +80,7 @@ constructor(
     smartspaceSection: SmartspaceSection,
     keyguardWeatherViewSection: KeyguardWeatherViewSection,
     keyguardSliceViewSection: KeyguardSliceViewSection,
+    keyguardWidgetViewSection: KeyguardWidgetViewSection,
     keyguardClockStyleSection: KeyguardClockStyleSection,
     depthWallpaperSection: DepthWallpaperSection,
     aodStyleSection: AODStyleSection,
@@ -106,6 +108,7 @@ constructor(
             keyguardClockStyleSection,
             depthWallpaperSection,
             aodStyleSection,
+            keyguardWidgetViewSection,
             clockSection,
             nowBarSection,
             nightstandSection, // After the clock, so its constraints win
