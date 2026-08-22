@@ -58,7 +58,10 @@ constructor(
         val existing = constraintLayout.findViewById<View?>(R.id.keyguard_widgets)
         if (existing is LockScreenWidgets) {
             widgetView = existing
-            keyguardClockViewModel.burnInLayer?.addView(existing)
+            keyguardClockViewModel.burnInLayer?.apply {
+                addView(existing)
+                updatePostLayout(constraintLayout)
+            }
             return
         }
         val view =
@@ -69,7 +72,10 @@ constructor(
                     .apply { id = R.id.keyguard_widgets }
         widgetView = view
         constraintLayout.addView(view)
-        keyguardClockViewModel.burnInLayer?.addView(view)
+        keyguardClockViewModel.burnInLayer?.apply {
+            addView(view)
+            updatePostLayout(constraintLayout)
+        }
     }
 
     override fun bindData(constraintLayout: ConstraintLayout) {
@@ -214,7 +220,10 @@ constructor(
         bindHandle?.dispose()
         bindHandle = null
         widgetView?.let { view ->
-            keyguardClockViewModel.burnInLayer?.removeView(view)
+            keyguardClockViewModel.burnInLayer?.apply {
+                removeView(view)
+                updatePostLayout(constraintLayout)
+            }
             constraintLayout.removeView(view)
         }
         widgetView = null

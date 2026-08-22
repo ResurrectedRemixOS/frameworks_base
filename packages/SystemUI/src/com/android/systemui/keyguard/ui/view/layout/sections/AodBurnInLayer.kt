@@ -37,17 +37,31 @@ class AodBurnInLayer(
     private var _translationX = 0F
     private var _translationY = 0F
 
+    private var _rotation = 0F
+
     private val _predrawListener = OnPreDrawListener {
         super.setScaleX(_scaleX)
         super.setScaleY(_scaleY)
         super.setTranslationX(_translationX)
         super.setTranslationY(_translationY)
+        super.setRotation(_rotation)
         true
     }
 
     // avoid adding views with same ids
     override fun addView(view: View?) {
-        view?.let { if (it.id !in referencedIds) super.addView(view) }
+        view?.let {
+            if (it.id !in referencedIds) {
+                super.addView(view)
+                syncAfterMutation()
+            }
+        }
+    }
+
+    override fun removeView(view: View?): Int {
+        val result = super.removeView(view)
+        syncAfterMutation()
+        return result
     }
 
     // RR: a view can leave the root while its id stays referenced, and Layer then calls
@@ -76,6 +90,10 @@ class AodBurnInLayer(
 
     fun unregisterListener(rootView: View) {
         rootView.viewTreeObserver.removeOnPreDrawListener(_predrawListener)
+    }
+
+    private fun syncAfterMutation() {
+        (parent as? ConstraintLayout)?.let { updatePostLayout(it) }
     }
 
     override fun setScaleX(scaleX: Float) {
@@ -112,5 +130,13 @@ class AodBurnInLayer(
 
     override fun getTranslationY(): Float {
         return _translationY
+    }
+
+    override fun setRotation(rotation: Float) {
+        _rotation = rotation
+    }
+
+    override fun getRotation(): Float {
+        return _rotation
     }
 }
