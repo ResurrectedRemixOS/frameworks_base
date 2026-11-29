@@ -29,8 +29,10 @@ import com.android.systemui.qs.tiles.PreferredNetworkTile
 import com.android.systemui.qs.tiles.ProfilesTile
 import com.android.systemui.qs.tiles.ReadingModeTile
 import com.android.systemui.qs.tiles.LookTile
+import com.android.systemui.qs.tiles.ModesTile
 import com.android.systemui.qs.tiles.RrMediaTile
 import com.android.systemui.qs.tiles.RrBrightnessTile
+import com.android.systemui.qs.tiles.RrFocusTile
 import com.android.systemui.qs.tiles.RrNetworkTile
 import com.android.systemui.qs.tiles.RrSoundTile
 import com.android.systemui.qs.tiles.RrUsbTile
@@ -103,6 +105,12 @@ interface LineageModule {
     @IntoMap
     @StringKey(RrNetworkTile.TILE_SPEC)
     fun bindRrNetworkTile(rrNetworkTile: RrNetworkTile): QSTileImpl<*>
+
+    /** Inject RrFocusTile into tileMap in QSModule */
+    @Binds
+    @IntoMap
+    @StringKey(RrFocusTile.TILE_SPEC)
+    fun bindRrFocusTile(rrFocusTile: RrFocusTile): QSTileImpl<*>
 
     /** Inject RrUsbTile into tileMap in QSModule */
     @Binds
@@ -364,6 +372,21 @@ interface LineageModule {
                     ),
                 instanceId = uiEventLogger.getNewInstanceId(),
                 category = TileCategory.CONNECTIVITY,
+            )
+
+        @Provides
+        @IntoMap
+        @StringKey(RrFocusTile.TILE_SPEC)
+        fun provideRrFocusTileConfig(uiEventLogger: QsEventLogger): QSTileConfig =
+            QSTileConfig(
+                tileSpec = TileSpec.create(RrFocusTile.TILE_SPEC),
+                uiConfig =
+                    QSTileUIConfig.Resource(
+                        iconRes = ModesTile.ICON_RES_ID,
+                        labelRes = R.string.qs_focus_tile_label
+                    ),
+                instanceId = uiEventLogger.getNewInstanceId(),
+                category = TileCategory.UTILITIES,
             )
 
         @Provides
