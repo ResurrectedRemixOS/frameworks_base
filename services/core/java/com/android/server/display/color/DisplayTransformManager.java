@@ -68,6 +68,9 @@ public class DisplayTransformManager {
      */
     public static final int LEVEL_COLOR_MATRIX_INVERT_COLOR = 300;
 
+    // Apply to the input before the other column-vector transforms.
+    static final int LEVEL_COLOR_MATRIX_PRESET = 350;
+
     private static final int SURFACE_FLINGER_TRANSACTION_COLOR_MATRIX = 1015;
     private static final int SURFACE_FLINGER_TRANSACTION_DALTONIZER = 1014;
     /**
@@ -269,6 +272,10 @@ public class DisplayTransformManager {
      */
     public boolean setColorMode(int colorMode, float[] nightDisplayMatrix, float[] rbcMatrix,
             int compositionColorMode) {
+        final float[] preset = ColorModePresets.matrixFor(colorMode);
+        if (preset != null) {
+            colorMode = ColorDisplayManager.COLOR_MODE_NATURAL;
+        }
         if (colorMode == ColorDisplayManager.COLOR_MODE_NATURAL) {
             applySaturation(COLOR_SATURATION_NATURAL);
             setDisplayColor(DISPLAY_COLOR_MANAGED, compositionColorMode);
@@ -290,6 +297,8 @@ public class DisplayTransformManager {
         // These are close to the setDisplayColor() call to reduce delay between
         // setting these matrixes and updating the color mode. Without this proximity
         // of calls, updates to color mode can result in flicker.
+        // Null removes the old preset on every transition back to a device mode.
+        setColorMatrix(LEVEL_COLOR_MATRIX_PRESET, preset);
         setColorMatrix(LEVEL_COLOR_MATRIX_NIGHT_DISPLAY, nightDisplayMatrix);
         setColorMatrix(LEVEL_COLOR_MATRIX_REDUCE_BRIGHT_COLORS, rbcMatrix);
 

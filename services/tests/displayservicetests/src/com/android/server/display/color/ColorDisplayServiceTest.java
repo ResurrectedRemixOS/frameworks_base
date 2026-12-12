@@ -1173,6 +1173,41 @@ public class ColorDisplayServiceTest {
     }
 
     @Test
+    public void preset_persistsAndUsesNaturalComposition() {
+        doReturn(true).when(mResourcesSpy).getBoolean(R.bool.config_setColorTransformAccelerated);
+        doReturn(new int[] {ColorDisplayManager.COLOR_MODE_NATURAL})
+                .when(mResourcesSpy).getIntArray(R.array.config_displayCompositionColorModes);
+        doReturn(new int[] {Display.COLOR_MODE_SRGB})
+                .when(mResourcesSpy).getIntArray(R.array.config_displayCompositionColorSpaces);
+        setColorMode(ColorDisplayManager.COLOR_MODE_X_REALITY);
+        startService();
+        assertUserColorMode(ColorDisplayManager.COLOR_MODE_X_REALITY);
+        assertActiveColorMode(ColorDisplayManager.COLOR_MODE_X_REALITY);
+        verify(mDisplayTransformManager).setColorMode(
+                eq(ColorDisplayManager.COLOR_MODE_X_REALITY), any(), any(),
+                eq(Display.COLOR_MODE_SRGB));
+    }
+
+    @Test
+    public void preset_inversionWithoutOverride_preservesSelection() {
+        doReturn(true).when(mResourcesSpy).getBoolean(R.bool.config_setColorTransformAccelerated);
+        doReturn(-1).when(mResourcesSpy).getInteger(R.integer.config_accessibilityColorMode);
+        setColorMode(ColorDisplayManager.COLOR_MODE_CINEMA);
+        setAccessibilityColorInversion(true);
+        startService();
+        assertUserColorMode(ColorDisplayManager.COLOR_MODE_CINEMA);
+        assertActiveColorMode(ColorDisplayManager.COLOR_MODE_NATURAL);
+        setAccessibilityColorInversion(false);
+        assertActiveColorMode(ColorDisplayManager.COLOR_MODE_CINEMA);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void preset_withoutAcceleration_rejected() {
+        doReturn(false).when(mResourcesSpy).getBoolean(R.bool.config_setColorTransformAccelerated);
+        setColorMode(ColorDisplayManager.COLOR_MODE_READING);
+    }
+
+    @Test
     public void getColorMode_noAvailableModes_returnsNotSet() {
         doReturn(new int[] {}).when(mResourcesSpy).getIntArray(R.array.config_availableColorModes);
         startService();

@@ -123,7 +123,8 @@ public class SystemSettingsValidators {
                                             && setting
                                                     <= ColorDisplayManager
                                                             .VENDOR_COLOR_MODE_RANGE_MAX;
-                            return isInFrameworkRange || isInVendorRange;
+                            return isInFrameworkRange || isInVendorRange
+                                    || ColorDisplayManager.isColorPreset(setting);
                         } catch (NumberFormatException | NullPointerException e) {
                             return false;
                         }
