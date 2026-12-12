@@ -610,6 +610,8 @@ public final class ColorDisplayService extends SystemService {
 
     private void tearDown() {
         Slog.d(TAG, "tearDown: currentUser=" + mCurrentUser);
+        getLocalService(DisplayTransformManager.class).setColorMatrix(
+                DisplayTransformManager.LEVEL_COLOR_MATRIX_PRESET, null);
 
         if (mContentObserver != null) {
             getContext().getContentResolver().unregisterContentObserver(mContentObserver);
@@ -741,7 +743,8 @@ public final class ColorDisplayService extends SystemService {
         // on the state of DisplayTransformManager.
         dtm.setColorMode(mode, mNightDisplayTintController.getMatrix(),
                 mReduceBrightColorsTintController.getMatrix(),
-                getCompositionColorSpace(mode));
+                getCompositionColorSpace(ColorDisplayManager.isColorPreset(mode)
+                        ? COLOR_MODE_NATURAL : mode));
 
         if (mDisplayWhiteBalanceTintController.isAvailable(getContext())) {
             updateDisplayWhiteBalanceStatus();
@@ -1217,7 +1220,8 @@ public final class ColorDisplayService extends SystemService {
 
     private @ColorMode int getColorModeInternal() {
         final ContentResolver cr = getContext().getContentResolver();
-        if (isAccessibilityEnabled()) {
+        final boolean accessibility = isAccessibilityEnabled();
+        if (accessibility) {
             // There are restrictions on the available color modes combined with a11y transforms.
             final int a11yColorMode = getContext().getResources().getInteger(
                     R.integer.config_accessibilityColorMode);
@@ -1252,7 +1256,10 @@ public final class ColorDisplayService extends SystemService {
             }
         }
 
-        return colorMode;
+        // A device can leave config_accessibilityColorMode unset. Preserve the saved
+        // selection while bypassing the preset during inversion or color correction.
+        return accessibility && ColorDisplayManager.isColorPreset(colorMode)
+                ? COLOR_MODE_NATURAL : colorMode;
     }
 
     /**
@@ -1278,6 +1285,9 @@ public final class ColorDisplayService extends SystemService {
     }
 
     private boolean isColorModeAvailable(@ColorMode int colorMode) {
+        if (ColorDisplayManager.isColorPreset(colorMode)) {
+            return ColorDisplayManager.supportsColorPresets(getContext());
+        }
         final int[] availableColorModes = getContext().getResources().getIntArray(
                 R.array.config_availableColorModes);
         if (availableColorModes != null) {
