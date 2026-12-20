@@ -180,6 +180,10 @@ public class ToastUI implements
 
     @MainThread
     private void hideCurrentToast(Runnable runnable) {
+        if (mToast.hasRrAnimation() && mToast.getInAnimation() != null
+                && mToast.getInAnimation().isStarted()) {
+            mToast.getInAnimation().end();
+        }
         if (mToast.getOutAnimation() != null) {
             Animator animator = mToast.getOutAnimation();
             mToastOutAnimatorListener = new ToastOutAnimatorListener(mPresenter, mCallback,

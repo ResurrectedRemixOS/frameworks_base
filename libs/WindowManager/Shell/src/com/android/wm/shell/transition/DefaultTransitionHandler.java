@@ -104,6 +104,7 @@ import android.window.WindowContainerTransaction;
 import com.android.internal.R;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.jank.InteractionJankMonitor;
+import com.android.internal.policy.RrAnimationStyle;
 import com.android.internal.policy.ScreenDecorationsUtils;
 import com.android.internal.policy.TransitionAnimation;
 import com.android.internal.protolog.ProtoLog;
@@ -1057,6 +1058,32 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
         } else {
             a = loadAttributeAnimation(
                     type, info, change, wallpaperTransit, mTransitionAnimation, isDreamTransition);
+            // Override only ordinary default app transitions. Leave explicit app animation
+            // options, wallpaper, dream, split/freeform and system transitions alone.
+            final boolean defaultStyle = overrideType == ANIM_NONE
+                    || (overrideType == ANIM_FROM_STYLE && (isTask
+                    || ((options.getAnimations() >>> 24) == 0x01
+                    && options.getCustomActivityTransition(true) == null
+                    && options.getCustomActivityTransition(false) == null)));
+            if (a != null && defaultStyle && !isDreamTransition
+                    && wallpaperTransit == WALLPAPER_TRANSITION_NONE
+                    && TransitionUtil.isOpenOrCloseMode(type)
+                    && TransitionUtil.isOpenOrCloseMode(changeMode)
+                    && !change.hasFlags(TransitionInfo.FLAGS_IS_NON_APP_WINDOW | FLAG_IS_DISPLAY
+                            | FLAG_IN_TASK_WITH_EMBEDDED_ACTIVITY | FLAG_TRANSLUCENT
+                            | TransitionInfo.FLAG_NO_ANIMATION | TransitionInfo.FLAG_BACK_GESTURE_ANIMATED)
+                    && (!isTask || change.getTaskInfo().configuration.windowConfiguration
+                            .getWindowingMode() == android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN)) {
+                final int style = RrAnimationStyle.style(mContext, RrAnimationStyle.WINDOW,
+                        UserHandle.USER_CURRENT);
+                if (style != RrAnimationStyle.DEFAULT) {
+                    final int speed = RrAnimationStyle.speed(mContext,
+                            RrAnimationStyle.WINDOW_SPEED, UserHandle.USER_CURRENT);
+                    a = enter == isOpeningType
+                            ? RrAnimationStyle.windowAnimation(style, enter, speed)
+                            : RrAnimationStyle.stationaryWindow(speed);
+                }
+            }
         }
 
         if (a != null) {
