@@ -93,9 +93,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
@@ -512,38 +514,40 @@ class LockScreenWidgetsController(
         }
     }
 
-    private fun observeSettings(): Flow<SettingsState> = callbackFlow {
-        val emitCurrent: () -> Unit = {
-            launch(bgDispatcher) { trySend(readSettingsBlocking()) }
-        }
-        val observer =
-            object : ContentObserver(null) {
-                override fun onChange(selfChange: Boolean) {
-                    emitCurrent()
+    private fun observeSettings(): Flow<SettingsState> =
+        callbackFlow<Unit> {
+                val observer =
+                    object : ContentObserver(null) {
+                        override fun onChange(selfChange: Boolean) {
+                            trySend(Unit)
+                        }
+                    }
+                val resolver = context.contentResolver
+                for (key in OBSERVED_KEYS) {
+                    resolver.registerContentObserver(
+                        Settings.System.getUriFor(key),
+                        false,
+                        observer,
+                        UserHandle.USER_ALL,
+                    )
+                }
+                val userCallback =
+                    object : UserTracker.Callback {
+                        override fun onUserChanged(newUser: Int, userContext: Context) {
+                            trySend(Unit)
+                        }
+                    }
+                userTracker.addCallback(userCallback, context.mainExecutor)
+                trySend(Unit)
+                awaitClose {
+                    resolver.unregisterContentObserver(observer)
+                    userTracker.removeCallback(userCallback)
                 }
             }
-        val resolver = context.contentResolver
-        for (key in OBSERVED_KEYS) {
-            resolver.registerContentObserver(
-                Settings.System.getUriFor(key),
-                false,
-                observer,
-                UserHandle.USER_ALL,
-            )
-        }
-        val userCallback =
-            object : UserTracker.Callback {
-                override fun onUserChanged(newUser: Int, userContext: Context) {
-                    emitCurrent()
-                }
-            }
-        userTracker.addCallback(userCallback, context.mainExecutor)
-        emitCurrent()
-        awaitClose {
-            resolver.unregisterContentObserver(observer)
-            userTracker.removeCallback(userCallback)
-        }
-    }
+            .conflate()
+            .map { readSettingsBlocking() }
+            .flowOn(bgDispatcher)
+            .distinctUntilChanged()
 
     private fun readSettingsBlocking(): SettingsState {
         val resolver = context.contentResolver
