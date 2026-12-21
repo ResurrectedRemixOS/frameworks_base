@@ -1,53 +1,256 @@
 /*
-     Copyright (C) 2024 the risingOS Android Project
-     Licensed under the Apache License, Version 2.0 (the "License");
-     you may not use this file except in compliance with the License.
-     You may obtain a copy of the License at
-          http://www.apache.org/licenses/LICENSE-2.0
-     Unless required by applicable law or agreed to in writing, software
-     distributed under the License is distributed on an "AS IS" BASIS,
-     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-     See the License for the specific language governing permissions and
-     limitations under the License.
-*/
+ * SPDX-FileCopyrightText: The Resurrected Remix Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.android.systemui.lockscreen
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.util.AttributeSet
+import android.view.View
 import android.widget.LinearLayout
+import com.android.settingslib.Utils
+import com.android.systemui.animation.view.LaunchableFAB
+import com.android.systemui.animation.view.LaunchableImageView
+import com.android.systemui.res.R
+
+data class WidgetTileState(
+    val type: String,
+    val active: Boolean,
+    val iconRes: Int,
+    val iconDrawable: Drawable? = null,
+    val label: String,
+    val stateText: String = "",
+    val longClickable: Boolean = false,
+)
+
+interface WidgetTileActionHandler {
+    fun onTileClick(slotIndex: Int, type: String, view: View)
+    fun onTileLongClick(slotIndex: Int, type: String, view: View): Boolean
+}
+
+interface WidgetVisualFeedback {
+    fun onTileToggled(slotIndex: Int, type: String, newActive: Boolean)
+    fun onTileBlocked(slotIndex: Int, type: String)
+}
 
 class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(context, attrs) {
 
-    private var viewController: LockScreenWidgetsController? = null
-    private var inflated = false
+    private var mainContainer: View? = null
+    private var secondaryContainer: View? = null
+    private var mainViews: Array<LaunchableFAB?> = emptyArray()
+    private var secondaryViews: Array<LaunchableImageView?> = emptyArray()
+    private var actionHandler: WidgetTileActionHandler? = null
+    private var visualFeedback: WidgetVisualFeedback? = null
 
-    fun attachController(controller: LockScreenWidgetsController) {
-        if (viewController === controller) return
-        if (isAttachedToWindow) {
-            viewController?.unregisterCallbacks()
-        }
-        viewController = controller
-        if (inflated) {
-            controller.initViews()
-        }
-        if (isAttachedToWindow) {
-            controller.registerCallbacks()
-        }
+    private var lastSettings: LockScreenWidgetsController.SettingsState? = null
+    private var lastStates: Map<String, WidgetTileState> = emptyMap()
+    private var isDozing = false
+
+    fun setActionHandler(handler: WidgetTileActionHandler?) {
+        actionHandler = handler
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        viewController?.registerCallbacks()
+    fun setVisualFeedback(feedback: WidgetVisualFeedback?) {
+        visualFeedback = feedback
     }
 
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
-        viewController?.unregisterCallbacks()
+    fun notifyTileToggled(slotIndex: Int, type: String, newActive: Boolean) {
+        visualFeedback?.onTileToggled(slotIndex, type, newActive)
+    }
+
+    fun notifyTileBlocked(slotIndex: Int, type: String) {
+        visualFeedback?.onTileBlocked(slotIndex, type)
     }
 
     override fun onFinishInflate() {
         super.onFinishInflate()
-        inflated = true
-        viewController?.initViews()
+        mainContainer = findViewById(R.id.main_widgets_container)
+        secondaryContainer = findViewById(R.id.secondary_widgets_container)
+        mainViews =
+            arrayOf(
+                findViewById(R.id.main_kg_item_placeholder1),
+                findViewById(R.id.main_kg_item_placeholder2),
+            )
+        secondaryViews =
+            arrayOf(
+                findViewById(R.id.kg_item_placeholder1),
+                findViewById(R.id.kg_item_placeholder2),
+                findViewById(R.id.kg_item_placeholder3),
+                findViewById(R.id.kg_item_placeholder4),
+            )
+        render()
+    }
+
+    fun updateState(
+        settings: LockScreenWidgetsController.SettingsState,
+        states: Map<String, WidgetTileState>,
+        dozing: Boolean,
+    ) {
+        lastSettings = settings
+        lastStates = states
+        isDozing = dozing
+        render()
+    }
+
+    fun refreshTheme() {
+        render()
+    }
+
+    private fun render() {
+        val settings = lastSettings
+        if (settings == null || !settings.enabled) {
+            mainContainer?.visibility = View.GONE
+            secondaryContainer?.visibility = View.GONE
+            visibility = View.GONE
+            return
+        }
+
+        val mainSlots = settings.mainSlots
+        val secondarySlots = settings.secondarySlots
+        val visibleMainCount = mainSlots.count { it.isNotEmpty() && it != "none" && it != "media" }
+        val visibleSecondaryCount =
+            secondarySlots.count { it.isNotEmpty() && it != "none" && it != "media" }
+
+        for (i in mainViews.indices) {
+            val fab = mainViews[i] ?: continue
+            val type = mainSlots.getOrNull(i) ?: "none"
+            val tile = lastStates[type]
+            if (type.isEmpty() || type == "none" || tile == null) {
+                fab.visibility = View.GONE
+                fab.setOnClickListener(null)
+                fab.setOnLongClickListener(null)
+                continue
+            }
+            fab.visibility = View.VISIBLE
+            fab.elevation = 0f
+            applyTileLook(null, fab, tile, settings)
+            fab.icon = tile.iconDrawable ?: context.getDrawable(tile.iconRes)
+            fab.text = tile.stateText.ifEmpty { tile.label }
+            fab.setOnClickListener { actionHandler?.onTileClick(i, type, it) }
+            fab.setOnLongClickListener(
+                if (tile.longClickable) {
+                    View.OnLongClickListener {
+                        actionHandler?.onTileLongClick(i, type, it) ?: false
+                    }
+                } else {
+                    null
+                }
+            )
+            val lp = fab.layoutParams as? LinearLayout.LayoutParams
+            if (lp != null) {
+                if (visibleMainCount == 1) {
+                    lp.width = context.resources.getDimensionPixelSize(R.dimen.kg_widget_main_width)
+                    lp.height =
+                        context.resources.getDimensionPixelSize(R.dimen.kg_widget_main_height)
+                    lp.weight = 0f
+                } else {
+                    lp.width = 0
+                    lp.weight = 1f
+                }
+                fab.layoutParams = lp
+            }
+        }
+
+        for (i in secondaryViews.indices) {
+            val iv = secondaryViews[i] ?: continue
+            val type = secondarySlots.getOrNull(i) ?: "none"
+            val tile = lastStates[type]
+            if (type.isEmpty() || type == "none" || tile == null) {
+                iv.visibility = View.GONE
+                iv.setOnClickListener(null)
+                iv.setOnLongClickListener(null)
+                continue
+            }
+            val slotIndex = i + 2
+            iv.visibility = View.VISIBLE
+            applyTileLook(iv, null, tile, settings)
+            if (tile.iconDrawable != null) {
+                iv.setImageDrawable(tile.iconDrawable)
+            } else {
+                iv.setImageResource(tile.iconRes)
+            }
+            iv.setOnClickListener { actionHandler?.onTileClick(slotIndex, type, it) }
+            iv.setOnLongClickListener(
+                if (tile.longClickable) {
+                    View.OnLongClickListener {
+                        actionHandler?.onTileLongClick(slotIndex, type, it) ?: false
+                    }
+                } else {
+                    null
+                }
+            )
+        }
+
+        mainContainer?.visibility = if (visibleMainCount > 0) View.VISIBLE else View.GONE
+        secondaryContainer?.visibility = if (visibleSecondaryCount > 0) View.VISIBLE else View.GONE
+        visibility =
+            if (visibleMainCount > 0 || visibleSecondaryCount > 0) View.VISIBLE else View.GONE
+    }
+
+    private fun applyTileLook(
+        iv: LaunchableImageView?,
+        fab: LaunchableFAB?,
+        tile: WidgetTileState,
+        settings: LockScreenWidgetsController.SettingsState,
+    ) {
+        val isSquare = settings.style == 1 || settings.style == 2
+        val bgRes =
+            if (isDozing) {
+                if (isSquare) R.drawable.lockscreen_widget_background_square_aod
+                else R.drawable.lockscreen_widget_background_circle_aod
+            } else {
+                if (isSquare) R.drawable.lockscreen_widget_background_square
+                else R.drawable.lockscreen_widget_background_circle
+            }
+        if (iv != null && iv.getTag(R.id.keyguard_widgets) != bgRes) {
+            iv.setBackgroundResource(bgRes)
+            iv.setTag(R.id.keyguard_widgets, bgRes)
+        }
+        if (fab != null && fab.getTag(R.id.keyguard_widgets) != bgRes) {
+            fab.background = context.getDrawable(bgRes)
+            fab.setTag(R.id.keyguard_widgets, bgRes)
+        }
+        val preserveIconColor = tile.type == "weather" && tile.iconDrawable != null
+        if (isDozing) {
+            iv?.backgroundTintList = null
+            iv?.imageTintList = if (preserveIconColor) null else ColorStateList.valueOf(Color.WHITE)
+            fab?.backgroundTintList = null
+            fab?.iconTint = if (preserveIconColor) null else ColorStateList.valueOf(Color.WHITE)
+            fab?.setTextColor(Color.WHITE)
+            return
+        }
+        val res = context.resources
+        val night =
+            (res.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        val darkBg = res.getColor(R.color.lockscreen_widget_background_color_dark, context.theme)
+        val lightBg = res.getColor(R.color.lockscreen_widget_background_color_light, context.theme)
+        val darkActive = res.getColor(R.color.lockscreen_widget_active_color_dark, context.theme)
+        val lightActive = res.getColor(R.color.lockscreen_widget_active_color_light, context.theme)
+        val bgTint: Int
+        val fgTint: Int
+        if (settings.style == 2 || settings.style == 3) {
+            val alpha = settings.transparency / 100f
+            bgTint =
+                if (tile.active) Utils.applyAlpha(alpha, darkActive)
+                else Utils.applyAlpha(alpha, Color.WHITE)
+            fgTint = if (tile.active) darkActive else Color.WHITE
+        } else {
+            bgTint =
+                if (tile.active) (if (night) darkActive else lightActive)
+                else (if (night) darkBg else lightBg)
+            fgTint =
+                if (tile.active) (if (night) darkBg else lightBg)
+                else (if (night) lightBg else darkBg)
+        }
+        iv?.backgroundTintList = ColorStateList.valueOf(bgTint)
+        iv?.imageTintList = if (preserveIconColor) null else ColorStateList.valueOf(fgTint)
+        fab?.backgroundTintList = ColorStateList.valueOf(bgTint)
+        fab?.iconTint = if (preserveIconColor) null else ColorStateList.valueOf(fgTint)
+        fab?.setTextColor(fgTint)
     }
 }

@@ -1,0 +1,905 @@
+/*
+ * SPDX-FileCopyrightText: The Resurrected Remix Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package com.android.systemui.lockscreen
+
+import android.content.Context
+import android.database.ContentObserver
+import android.graphics.drawable.Drawable
+import android.media.AudioManager
+import android.os.UserHandle
+import android.provider.Settings
+import android.telephony.SubscriptionManager
+import android.view.View
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.Observer
+import androidx.lifecycle.repeatOnLifecycle
+import com.android.internal.util.android.OmniJawsClient
+import com.android.systemui.animation.Expandable
+import com.android.systemui.bluetooth.ui.viewModel.BluetoothDetailsContentViewModel
+import com.android.systemui.dagger.SysUISingleton
+import com.android.systemui.dagger.qualifiers.Background
+import com.android.systemui.dagger.qualifiers.Main
+import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
+import com.android.systemui.lifecycle.repeatWhenAttached
+import com.android.systemui.qs.tiles.dialog.InternetDialogManager
+import com.android.systemui.res.R
+import com.android.systemui.rr.nowbar.NowBarSettings
+import com.android.systemui.settings.UserTracker
+import com.android.systemui.statusbar.connectivity.AccessPointController
+import com.android.systemui.statusbar.pipeline.mobile.data.repository.MobileConnectionsRepository
+import com.android.systemui.statusbar.pipeline.wifi.data.repository.WifiRepository
+import com.android.systemui.statusbar.pipeline.wifi.shared.model.WifiNetworkModel
+import com.android.systemui.statusbar.policy.BluetoothController
+import com.android.systemui.statusbar.policy.ConfigurationController
+import com.android.systemui.statusbar.policy.FlashlightController
+import com.android.systemui.statusbar.policy.HotspotController
+import com.android.systemui.util.RingerModeTracker
+import dagger.Lazy
+import java.util.Locale
+import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class LockScreenWidgetsController(
+    private val context: Context,
+    private val accessPointController: AccessPointController,
+    private val bluetoothController: BluetoothController,
+    private val bluetoothDetailsContentViewModel: Lazy<BluetoothDetailsContentViewModel>,
+    private val configurationController: ConfigurationController,
+    private val flashlightController: FlashlightController,
+    private val hotspotController: HotspotController,
+    private val internetDialogManager: InternetDialogManager,
+    private val wifiRepository: WifiRepository,
+    private val mobileConnectionsRepository: MobileConnectionsRepository,
+    private val ringerModeTracker: RingerModeTracker,
+    private val audioManager: AudioManager,
+    private val keyguardInteractor: KeyguardInteractor,
+    private val activityLauncherUtils: ActivityLauncherUtils,
+    private val userTracker: UserTracker,
+    private val bgDispatcher: CoroutineDispatcher,
+    private val mainDispatcher: CoroutineDispatcher,
+) : WidgetTileActionHandler {
+
+    @SysUISingleton
+    class Factory
+    @Inject
+    constructor(
+        private val accessPointController: AccessPointController,
+        private val bluetoothController: BluetoothController,
+        private val bluetoothDetailsContentViewModel: Lazy<BluetoothDetailsContentViewModel>,
+        private val configurationController: ConfigurationController,
+        private val flashlightController: FlashlightController,
+        private val hotspotController: HotspotController,
+        private val internetDialogManager: InternetDialogManager,
+        private val wifiRepository: WifiRepository,
+        private val mobileConnectionsRepository: MobileConnectionsRepository,
+        private val ringerModeTracker: RingerModeTracker,
+        private val audioManager: AudioManager,
+        private val keyguardInteractor: KeyguardInteractor,
+        private val activityLauncherUtils: ActivityLauncherUtils,
+        private val userTracker: UserTracker,
+        @Background private val bgDispatcher: CoroutineDispatcher,
+        @Main private val mainDispatcher: CoroutineDispatcher,
+    ) {
+        fun create(context: Context): LockScreenWidgetsController =
+            LockScreenWidgetsController(
+                context = context,
+                accessPointController = accessPointController,
+                bluetoothController = bluetoothController,
+                bluetoothDetailsContentViewModel = bluetoothDetailsContentViewModel,
+                configurationController = configurationController,
+                flashlightController = flashlightController,
+                hotspotController = hotspotController,
+                internetDialogManager = internetDialogManager,
+                wifiRepository = wifiRepository,
+                mobileConnectionsRepository = mobileConnectionsRepository,
+                ringerModeTracker = ringerModeTracker,
+                audioManager = audioManager,
+                keyguardInteractor = keyguardInteractor,
+                activityLauncherUtils = activityLauncherUtils,
+                userTracker = userTracker,
+                bgDispatcher = bgDispatcher,
+                mainDispatcher = mainDispatcher,
+            )
+    }
+
+    data class SettingsState(
+        val enabled: Boolean = false,
+        val mainSlots: List<String> = emptyList(),
+        val secondarySlots: List<String> = emptyList(),
+        val layout: Int = LockScreenWidgetsLayout.DEFAULT_LAYOUT,
+        val position: Int = LockScreenWidgetsLayout.DEFAULT_POSITION,
+        val tint: Int = LockScreenWidgetsLayout.DEFAULT_TINT,
+        val size: Int = LockScreenWidgetsLayout.DEFAULT_SIZE,
+        val style: Int = 0,
+        val transparency: Int = 30,
+        val nowBarEnabled: Boolean = true,
+        val nowBarAboveFingerprint: Boolean = false,
+    ) {
+        val allSlots: List<String>
+            get() = mainSlots + secondarySlots
+
+        fun activeSlotTypes(): Set<String> {
+            val limit =
+                when (layout) {
+                    LockScreenWidgetsLayout.LAYOUT_PILLS -> 2
+                    LockScreenWidgetsLayout.LAYOUT_GRID -> 4
+                    else -> 6
+                }
+            return allSlots
+                .take(limit)
+                .filter { it.isNotEmpty() && it != "none" && it != "media" }
+                .toSet()
+        }
+
+        fun layoutKey(): LayoutKey =
+            LayoutKey(
+                enabled = enabled,
+                mainSlots = mainSlots,
+                secondarySlots = secondarySlots,
+                layout = layout,
+                position = position,
+                size = size,
+                nowBarEnabled = nowBarEnabled,
+                nowBarAboveFingerprint = nowBarAboveFingerprint,
+            )
+    }
+
+    data class LayoutKey(
+        val enabled: Boolean,
+        val mainSlots: List<String>,
+        val secondarySlots: List<String>,
+        val layout: Int,
+        val position: Int,
+        val size: Int,
+        val nowBarEnabled: Boolean,
+        val nowBarAboveFingerprint: Boolean,
+    )
+
+    private data class ListeningSpec(
+        val listening: Boolean,
+        val activeTypes: Set<String>,
+    )
+
+    private data class WeatherSnapshot(
+        val text: String,
+        val icon: Drawable?,
+    )
+
+    private var boundView: LockScreenWidgets? = null
+    private var activeScope: CoroutineScope? = null
+    private var onLayoutChangedListener: (() -> Unit)? = null
+
+    private var settings = SettingsState()
+    private var dozing = false
+    private var torchEnabled = false
+    private var wifiEnabled = false
+    private var wifiSsid: String? = null
+    private var mobileSubId: Int? = null
+    private var mobileDataEnabled = false
+    private var mobileNetworkName: String? = null
+    private var btEnabled = false
+    private var btDeviceName: String? = null
+    private var ringerMode = AudioManager.RINGER_MODE_NORMAL
+    private var hotspotEnabled = false
+    private var weatherSnapshot: WeatherSnapshot? = null
+
+    fun setOnLayoutChangedListener(listener: (() -> Unit)?) {
+        onLayoutChangedListener = listener
+    }
+
+    fun bind(view: LockScreenWidgets): DisposableHandle {
+        boundView = view
+        view.setActionHandler(this)
+        val handle =
+            view.repeatWhenAttached {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    activeScope = this
+                    val settingsFlow =
+                        observeSettings()
+                            .shareIn(this, SharingStarted.WhileSubscribed(), replay = 1)
+                    var previousLayoutKey: LayoutKey? = null
+
+                    launch {
+                        settingsFlow.collect { next ->
+                            settings = next
+                            val nextLayoutKey = next.layoutKey()
+                            val layoutChanged =
+                                previousLayoutKey != null && previousLayoutKey != nextLayoutKey
+                            previousLayoutKey = nextLayoutKey
+                            pushStateToView()
+                            if (layoutChanged) {
+                                onLayoutChangedListener?.invoke()
+                            }
+                        }
+                    }
+
+                    launch {
+                        keyguardInteractor.isDozing.collect { isDozing ->
+                            if (dozing != isDozing) {
+                                dozing = isDozing
+                                pushStateToView()
+                            }
+                        }
+                    }
+
+                    launch {
+                        combine(
+                                keyguardInteractor.isKeyguardVisible,
+                                keyguardInteractor.isDozing,
+                                settingsFlow,
+                            ) { visible, isDozing, curSettings ->
+                                val active =
+                                    if (visible && !isDozing && curSettings.enabled) {
+                                        curSettings.activeSlotTypes()
+                                    } else {
+                                        emptySet()
+                                    }
+                                ListeningSpec(
+                                    listening = visible && !isDozing && curSettings.enabled,
+                                    activeTypes = active,
+                                )
+                            }
+                            .distinctUntilChanged()
+                            .collectLatest { spec ->
+                                if (!spec.listening) return@collectLatest
+                                coroutineScope {
+                                    launch { observeConfiguration() }
+                                    if ("torch" in spec.activeTypes) {
+                                        launch { observeTorch() }
+                                    }
+                                    if ("wifi" in spec.activeTypes) {
+                                        launch { observeWifi() }
+                                    }
+                                    if ("data" in spec.activeTypes) {
+                                        launch { observeMobileData() }
+                                    }
+                                    if ("bt" in spec.activeTypes) {
+                                        launch { observeBluetooth() }
+                                    }
+                                    if ("ringer" in spec.activeTypes) {
+                                        launch { observeRinger() }
+                                    }
+                                    if ("hotspot" in spec.activeTypes) {
+                                        launch { observeHotspot() }
+                                    }
+                                    if ("weather" in spec.activeTypes) {
+                                        launch { observeWeather() }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        return DisposableHandle {
+            handle.dispose()
+            activeScope = null
+            if (boundView === view) {
+                view.setActionHandler(null)
+                boundView = null
+            }
+        }
+    }
+
+    private fun observeSettings(): Flow<SettingsState> = callbackFlow {
+        val emitCurrent: () -> Unit = {
+            launch(bgDispatcher) { trySend(readSettingsBlocking()) }
+        }
+        val observer =
+            object : ContentObserver(null) {
+                override fun onChange(selfChange: Boolean) {
+                    emitCurrent()
+                }
+            }
+        val resolver = context.contentResolver
+        for (key in OBSERVED_KEYS) {
+            resolver.registerContentObserver(
+                Settings.System.getUriFor(key),
+                false,
+                observer,
+                UserHandle.USER_ALL,
+            )
+        }
+        val userCallback =
+            object : UserTracker.Callback {
+                override fun onUserChanged(newUser: Int, userContext: Context) {
+                    emitCurrent()
+                }
+            }
+        userTracker.addCallback(userCallback, context.mainExecutor)
+        emitCurrent()
+        awaitClose {
+            resolver.unregisterContentObserver(observer)
+            userTracker.removeCallback(userCallback)
+        }
+    }
+
+    private fun readSettingsBlocking(): SettingsState {
+        val resolver = context.contentResolver
+        val enabled =
+            Settings.System.getIntForUser(
+                resolver,
+                LockScreenWidgetsLayout.KEY_ENABLED,
+                0,
+                UserHandle.USER_CURRENT,
+            ) == 1
+        val mainRaw =
+            Settings.System.getStringForUser(
+                resolver,
+                LockScreenWidgetsLayout.KEY_MAIN,
+                UserHandle.USER_CURRENT,
+            )
+        val extrasRaw =
+            Settings.System.getStringForUser(
+                resolver,
+                LockScreenWidgetsLayout.KEY_EXTRAS,
+                UserHandle.USER_CURRENT,
+            )
+        val layout =
+            Settings.System.getIntForUser(
+                resolver,
+                LockScreenWidgetsLayout.KEY_LAYOUT,
+                LockScreenWidgetsLayout.DEFAULT_LAYOUT,
+                UserHandle.USER_CURRENT,
+            )
+        val position =
+            Settings.System.getIntForUser(
+                resolver,
+                LockScreenWidgetsLayout.KEY_POSITION,
+                LockScreenWidgetsLayout.DEFAULT_POSITION,
+                UserHandle.USER_CURRENT,
+            )
+        val tint =
+            Settings.System.getIntForUser(
+                resolver,
+                LockScreenWidgetsLayout.KEY_TINT,
+                LockScreenWidgetsLayout.DEFAULT_TINT,
+                UserHandle.USER_CURRENT,
+            )
+        val size =
+            Settings.System.getIntForUser(
+                resolver,
+                LockScreenWidgetsLayout.KEY_SIZE,
+                LockScreenWidgetsLayout.DEFAULT_SIZE,
+                UserHandle.USER_CURRENT,
+            )
+        val style =
+            Settings.System.getIntForUser(
+                resolver,
+                KEY_STYLE,
+                0,
+                UserHandle.USER_CURRENT,
+            )
+        val transparency =
+            Settings.System.getIntForUser(
+                resolver,
+                LockScreenWidgetsLayout.KEY_TRANSPARENCY,
+                30,
+                UserHandle.USER_CURRENT,
+            )
+        val nowBarEnabled =
+            Settings.System.getIntForUser(
+                resolver,
+                NowBarSettings.KEY_ENABLED,
+                1,
+                UserHandle.USER_CURRENT,
+            ) == 1
+        val nowBarAbove =
+            Settings.System.getIntForUser(
+                resolver,
+                NowBarSettings.KEY_ABOVE_FINGERPRINT,
+                0,
+                UserHandle.USER_CURRENT,
+            ) == 1
+        val mainSlots =
+            if (mainRaw != null) mainRaw.split(',').map { it.trim() } else emptyList()
+        val secondarySlots =
+            if (extrasRaw != null) extrasRaw.split(',').map { it.trim() } else emptyList()
+        return SettingsState(
+            enabled = enabled,
+            mainSlots = mainSlots,
+            secondarySlots = secondarySlots,
+            layout = layout,
+            position = position,
+            tint = tint,
+            size = size,
+            style = style,
+            transparency = transparency,
+            nowBarEnabled = nowBarEnabled,
+            nowBarAboveFingerprint = nowBarAbove,
+        )
+    }
+
+    private suspend fun observeConfiguration() {
+        val listener =
+            object : ConfigurationController.ConfigurationListener {
+                override fun onUiModeChanged() {
+                    boundView?.refreshTheme()
+                }
+
+                override fun onThemeChanged() {
+                    boundView?.refreshTheme()
+                }
+            }
+        configurationController.addCallback(listener)
+        try {
+            awaitCancellation()
+        } finally {
+            configurationController.removeCallback(listener)
+        }
+    }
+
+    private suspend fun observeTorch() = coroutineScope {
+        val listener =
+            object : FlashlightController.FlashlightListener {
+                override fun onFlashlightChanged(enabled: Boolean) {
+                    launch(mainDispatcher) {
+                        torchEnabled = enabled
+                        pushStateToView()
+                    }
+                }
+
+                override fun onFlashlightError() {
+                    launch(mainDispatcher) {
+                        torchEnabled = false
+                        pushStateToView()
+                    }
+                }
+
+                override fun onFlashlightAvailabilityChanged(available: Boolean) {
+                    launch(mainDispatcher) {
+                        torchEnabled = flashlightController.isEnabled && available
+                        pushStateToView()
+                    }
+                }
+            }
+        flashlightController.addCallback(listener)
+        try {
+            torchEnabled = flashlightController.isEnabled && flashlightController.isAvailable
+            pushStateToView()
+            awaitCancellation()
+        } finally {
+            flashlightController.removeCallback(listener)
+        }
+    }
+
+    private suspend fun observeWifi() {
+        combine(wifiRepository.isWifiEnabled, wifiRepository.wifiNetwork) { enabled, network ->
+                val ssid =
+                    if (enabled && network is WifiNetworkModel.Active && network.hasValidSsid()) {
+                        removeDoubleQuotes(network.ssid)
+                    } else {
+                        null
+                    }
+                enabled to ssid
+            }
+            .distinctUntilChanged()
+            .collect { (enabled, ssid) ->
+                wifiEnabled = enabled
+                wifiSsid = ssid
+                pushStateToView()
+            }
+    }
+
+    private suspend fun observeMobileData() {
+        mobileConnectionsRepository.defaultDataSubId
+            .flatMapLatest { subId ->
+                mobileSubId = subId
+                if (subId == null || !SubscriptionManager.isValidSubscriptionId(subId)) {
+                    flowOf(false to null)
+                } else {
+                    val repo = mobileConnectionsRepository.getRepoForSubId(subId)
+                    combine(repo.dataEnabled, repo.networkName) { enabled, nameModel ->
+                        enabled to nameModel.name.takeIf { it.isNotBlank() }
+                    }
+                }
+            }
+            .distinctUntilChanged()
+            .collect { (enabled, name) ->
+                mobileDataEnabled = enabled
+                mobileNetworkName = name
+                pushStateToView()
+            }
+    }
+
+    private suspend fun observeBluetooth() = coroutineScope {
+        val callback =
+            object : BluetoothController.Callback {
+                override fun onBluetoothStateChange(enabled: Boolean) {
+                    launch(mainDispatcher) { syncBluetooth() }
+                }
+
+                override fun onBluetoothDevicesChanged() {
+                    launch(mainDispatcher) { syncBluetooth() }
+                }
+            }
+        bluetoothController.addCallback(callback)
+        try {
+            syncBluetooth()
+            awaitCancellation()
+        } finally {
+            bluetoothController.removeCallback(callback)
+        }
+    }
+
+    private fun syncBluetooth() {
+        btEnabled = bluetoothController.isBluetoothEnabled
+        btDeviceName =
+            if (btEnabled) bluetoothController.connectedDeviceName?.takeIf { it.isNotBlank() }
+            else null
+        pushStateToView()
+    }
+
+    private suspend fun observeRinger() {
+        val observer =
+            Observer<Int> { mode ->
+                if (mode != null) {
+                    ringerMode = mode
+                    pushStateToView()
+                }
+            }
+        val liveData = ringerModeTracker.ringerModeInternal
+        liveData.observeForever(observer)
+        try {
+            liveData.value?.let {
+                ringerMode = it
+                pushStateToView()
+            }
+            awaitCancellation()
+        } finally {
+            liveData.removeObserver(observer)
+        }
+    }
+
+    private suspend fun observeHotspot() = coroutineScope {
+        val callback =
+            object : HotspotController.Callback {
+                override fun onHotspotChanged(enabled: Boolean, numDevices: Int) {
+                    launch(mainDispatcher) {
+                        hotspotEnabled = enabled
+                        pushStateToView()
+                    }
+                }
+
+                override fun onHotspotAvailabilityChanged(available: Boolean) {}
+            }
+        hotspotController.addCallback(callback)
+        try {
+            hotspotEnabled = hotspotController.isHotspotEnabled
+            pushStateToView()
+            awaitCancellation()
+        } finally {
+            hotspotController.removeCallback(callback)
+        }
+    }
+
+    private suspend fun observeWeather() = coroutineScope {
+        val client = OmniJawsClient.get()
+        val refreshWeather: () -> Unit = {
+            launch {
+                val snapshot = withContext(bgDispatcher) { queryWeatherBlocking(client) }
+                weatherSnapshot = snapshot
+                pushStateToView()
+            }
+        }
+        val observer =
+            object : OmniJawsClient.OmniJawsObserver {
+                override fun weatherUpdated() {
+                    refreshWeather()
+                }
+
+                override fun weatherError(errorReason: Int) {
+                    if (errorReason == OmniJawsClient.EXTRA_ERROR_DISABLED) {
+                        launch(mainDispatcher) {
+                            weatherSnapshot = null
+                            pushStateToView()
+                        }
+                    }
+                }
+
+                override fun updateSettings() {
+                    refreshWeather()
+                }
+            }
+        client.addObserver(context, observer)
+        try {
+            refreshWeather()
+            awaitCancellation()
+        } finally {
+            client.removeObserver(context, observer)
+        }
+    }
+
+    private fun queryWeatherBlocking(client: OmniJawsClient): WeatherSnapshot? {
+        return try {
+            if (!client.isOmniJawsEnabled(context)) return null
+            client.queryWeather(context)
+            val info = client.weatherInfo ?: return null
+            val rawCondition = info.condition.orEmpty()
+            val lower = rawCondition.lowercase(Locale.ROOT)
+            var formatted =
+                when {
+                    lower.contains("clouds") -> context.getString(R.string.weather_condition_clouds)
+                    lower.contains("rain") -> context.getString(R.string.weather_condition_rain)
+                    lower.contains("clear") -> context.getString(R.string.weather_condition_clear)
+                    lower.contains("storm") -> context.getString(R.string.weather_condition_storm)
+                    lower.contains("snow") -> context.getString(R.string.weather_condition_snow)
+                    lower.contains("wind") -> context.getString(R.string.weather_condition_wind)
+                    lower.contains("mist") -> context.getString(R.string.weather_condition_mist)
+                    else -> rawCondition
+                }
+            if (formatted.contains('_')) {
+                formatted =
+                    formatted
+                        .split('_')
+                        .filter { it.isNotEmpty() }
+                        .joinToString(" ") { word ->
+                            word.replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                        }
+            }
+            val icon = client.getWeatherConditionImage(context, info.conditionCode)
+            val text = "${info.temp}${info.tempUnits} \u2022 $formatted"
+            WeatherSnapshot(text = text, icon = icon)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun buildTileStates(): Map<String, WidgetTileState> {
+        val map = HashMap<String, WidgetTileState>(12)
+        val wifiLabel = context.getString(R.string.quick_settings_wifi_label)
+        map["wifi"] =
+            WidgetTileState(
+                type = "wifi",
+                active = wifiEnabled,
+                iconRes = if (wifiEnabled) R.drawable.ic_wifi_24 else R.drawable.ic_wifi_off_24,
+                label = wifiLabel,
+                stateText = if (wifiEnabled) (wifiSsid ?: wifiLabel) else wifiLabel,
+                longClickable = true,
+            )
+
+        val dataLabel = context.getString(R.string.quick_settings_data_label)
+        map["data"] =
+            WidgetTileState(
+                type = "data",
+                active = mobileDataEnabled,
+                iconRes =
+                    if (mobileDataEnabled) R.drawable.ic_signal_cellular_alt_24
+                    else R.drawable.ic_mobiledata_off_24,
+                label = dataLabel,
+                stateText =
+                    if (mobileDataEnabled && !mobileNetworkName.isNullOrEmpty()) mobileNetworkName!!
+                    else dataLabel,
+                longClickable = true,
+            )
+
+        val btLabel = context.getString(R.string.quick_settings_bluetooth_label)
+        map["bt"] =
+            WidgetTileState(
+                type = "bt",
+                active = btEnabled,
+                iconRes =
+                    if (btEnabled) R.drawable.qs_bluetooth_icon_on
+                    else R.drawable.qs_bluetooth_icon_off,
+                label = btLabel,
+                stateText =
+                    if (btEnabled && !btDeviceName.isNullOrEmpty()) btDeviceName!! else btLabel,
+                longClickable = true,
+            )
+
+        map["torch"] =
+            WidgetTileState(
+                type = "torch",
+                active = torchEnabled,
+                iconRes =
+                    if (torchEnabled) R.drawable.ic_flashlight_on else R.drawable.ic_flashlight_off,
+                label = context.getString(R.string.quick_settings_flashlight_label),
+                stateText =
+                    if (torchEnabled) context.getString(R.string.torch_active)
+                    else context.getString(R.string.quick_settings_flashlight_label),
+            )
+
+        val ringerVibrate = ringerMode == AudioManager.RINGER_MODE_VIBRATE
+        val ringerLabel = context.getString(R.string.quick_settings_ringer_label)
+        map["ringer"] =
+            WidgetTileState(
+                type = "ringer",
+                active = ringerVibrate,
+                iconRes =
+                    if (ringerVibrate) R.drawable.ic_vibration_24 else R.drawable.ic_ring_volume_24,
+                label = ringerLabel,
+                stateText = ringerLabel,
+            )
+
+        val hotspotLabel = context.getString(R.string.accessibility_status_bar_hotspot)
+        map["hotspot"] =
+            WidgetTileState(
+                type = "hotspot",
+                active = hotspotEnabled,
+                iconRes =
+                    if (hotspotEnabled) R.drawable.qs_hotspot_icon_on
+                    else R.drawable.qs_hotspot_icon_off,
+                label = hotspotLabel,
+                stateText = hotspotLabel,
+                longClickable = true,
+            )
+
+        val weather = weatherSnapshot
+        map["weather"] =
+            WidgetTileState(
+                type = "weather",
+                active = false,
+                iconRes = R.drawable.ic_weather,
+                iconDrawable = weather?.icon,
+                label = weather?.text ?: context.getString(R.string.weather_data_unavailable),
+                stateText = weather?.text ?: context.getString(R.string.weather_data_unavailable),
+            )
+
+        map["timer"] =
+            WidgetTileState(
+                type = "timer",
+                active = false,
+                iconRes = R.drawable.ic_alarm,
+                label = context.getString(R.string.clock_timer),
+            )
+
+        map["calculator"] =
+            WidgetTileState(
+                type = "calculator",
+                active = false,
+                iconRes = R.drawable.ic_calculator,
+                label = context.getString(R.string.calculator),
+            )
+
+        map["wallet"] =
+            WidgetTileState(
+                type = "wallet",
+                active = false,
+                iconRes = R.drawable.ic_wallet_lockscreen,
+                label = context.getString(R.string.google_wallet),
+            )
+
+        map["qrscanner"] =
+            WidgetTileState(
+                type = "qrscanner",
+                active = false,
+                iconRes = R.drawable.ic_qr_code_scanner,
+                label = context.getString(R.string.qr_code_scanner_title),
+            )
+
+        return map
+    }
+
+    private fun pushStateToView() {
+        val view = boundView ?: return
+        view.updateState(settings, buildTileStates(), dozing)
+    }
+
+    override fun onTileClick(slotIndex: Int, type: String, view: View) {
+        when (type) {
+            "torch" -> {
+                val next = !torchEnabled
+                torchEnabled = next
+                pushStateToView()
+                flashlightController.setFlashlight(next)
+                boundView?.notifyTileToggled(slotIndex, type, next)
+            }
+            "wifi" -> {
+                val next = !wifiEnabled
+                runBackground {
+                    if (next) wifiRepository.enableWifi() else wifiRepository.disableWifi()
+                }
+                boundView?.notifyTileToggled(slotIndex, type, next)
+            }
+            "data" -> {
+                val subId = mobileSubId ?: return
+                if (!SubscriptionManager.isValidSubscriptionId(subId)) return
+                val next = !mobileDataEnabled
+                runBackground {
+                    mobileConnectionsRepository.getRepoForSubId(subId).setDataEnabled(next)
+                }
+                boundView?.notifyTileToggled(slotIndex, type, next)
+            }
+            "bt" -> {
+                val next = !btEnabled
+                runBackground { bluetoothController.setBluetoothEnabled(next) }
+                boundView?.notifyTileToggled(slotIndex, type, next)
+            }
+            "ringer" -> {
+                val next =
+                    if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+                        AudioManager.RINGER_MODE_VIBRATE
+                    } else {
+                        AudioManager.RINGER_MODE_NORMAL
+                    }
+                runBackground { audioManager.setRingerModeInternal(next) }
+                boundView?.notifyTileToggled(
+                    slotIndex,
+                    type,
+                    next == AudioManager.RINGER_MODE_VIBRATE,
+                )
+            }
+            "hotspot" -> {
+                val next = !hotspotEnabled
+                runBackground { hotspotController.setHotspotEnabled(next) }
+                boundView?.notifyTileToggled(slotIndex, type, next)
+            }
+            "timer" -> activityLauncherUtils.launchTimer()
+            "calculator" -> activityLauncherUtils.launchCalculator()
+            "weather" -> activityLauncherUtils.launchWeatherApp()
+            "wallet" -> activityLauncherUtils.launchWalletApp()
+            "qrscanner" -> activityLauncherUtils.launchQrScanner()
+        }
+    }
+
+    override fun onTileLongClick(slotIndex: Int, type: String, view: View): Boolean {
+        return when (type) {
+            "wifi",
+            "data",
+            "hotspot" -> {
+                internetDialogManager.create(
+                    true,
+                    accessPointController.canConfigMobileData(),
+                    accessPointController.canConfigWifi(),
+                    Expandable.fromView(view),
+                )
+                true
+            }
+            "bt" -> {
+                bluetoothDetailsContentViewModel.get().showDialog(Expandable.fromView(view))
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun runBackground(block: () -> Unit) {
+        activeScope?.launch(bgDispatcher) { block() }
+    }
+
+    companion object {
+        private const val KEY_STYLE = "lockscreen_widgets_style"
+
+        private val OBSERVED_KEYS =
+            arrayOf(
+                LockScreenWidgetsLayout.KEY_ENABLED,
+                LockScreenWidgetsLayout.KEY_MAIN,
+                LockScreenWidgetsLayout.KEY_EXTRAS,
+                KEY_STYLE,
+                LockScreenWidgetsLayout.KEY_TRANSPARENCY,
+                LockScreenWidgetsLayout.KEY_LAYOUT,
+                LockScreenWidgetsLayout.KEY_POSITION,
+                LockScreenWidgetsLayout.KEY_SIZE,
+                LockScreenWidgetsLayout.KEY_TINT,
+                NowBarSettings.KEY_ENABLED,
+                NowBarSettings.KEY_ABOVE_FINGERPRINT,
+            )
+
+        private fun removeDoubleQuotes(value: String?): String? {
+            if (value == null) return null
+            val len = value.length
+            return if (len > 1 && value[0] == '"' && value[len - 1] == '"') {
+                value.substring(1, len - 1)
+            } else {
+                value
+            }
+        }
+    }
+}

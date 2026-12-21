@@ -37,6 +37,7 @@ import com.android.systemui.rr.nowbar.NowBarRepository
 import com.android.systemui.shared.R as sharedR
 import dagger.Lazy
 import javax.inject.Inject
+import kotlinx.coroutines.DisposableHandle
 
 class KeyguardWidgetViewSection
 @Inject
@@ -51,6 +52,7 @@ constructor(
 
     private var widgetView: LockScreenWidgets? = null
     private var controller: LockScreenWidgetsController? = null
+    private var bindHandle: DisposableHandle? = null
 
     override fun addViews(constraintLayout: ConstraintLayout) {
         val existing = constraintLayout.findViewById<View?>(R.id.keyguard_widgets)
@@ -65,9 +67,19 @@ constructor(
                     as LockScreenWidgets)
                     .apply { id = R.id.keyguard_widgets }
         widgetView = view
+        constraintLayout.addView(view)
+    }
+
+    override fun bindData(constraintLayout: ConstraintLayout) {
+        val view =
+            (constraintLayout.findViewById<View?>(R.id.keyguard_widgets) as? LockScreenWidgets)
+                ?: widgetView
+                ?: return
+        widgetView = view
+        bindHandle?.dispose()
         val ctrl =
             controller
-                ?: controllerFactory.create(view).also {
+                ?: controllerFactory.create(context).also {
                     it.setOnLayoutChangedListener {
                         keyguardBlueprintInteractor
                             .get()
@@ -75,11 +87,8 @@ constructor(
                     }
                     controller = it
                 }
-        view.attachController(ctrl)
-        constraintLayout.addView(view)
+        bindHandle = ctrl.bind(view)
     }
-
-    override fun bindData(constraintLayout: ConstraintLayout) {}
 
     override fun applyConstraints(constraintSet: ConstraintSet) {
         if (widgetView == null) return
@@ -199,6 +208,8 @@ constructor(
     }
 
     override fun removeViews(constraintLayout: ConstraintLayout) {
+        bindHandle?.dispose()
+        bindHandle = null
         widgetView?.let { constraintLayout.removeView(it) }
         widgetView = null
         controller = null
