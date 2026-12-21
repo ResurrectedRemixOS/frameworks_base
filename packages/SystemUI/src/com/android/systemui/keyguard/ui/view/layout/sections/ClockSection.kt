@@ -41,6 +41,7 @@ import com.android.systemui.keyguard.ui.binder.KeyguardClockViewBinder
 import com.android.systemui.keyguard.ui.viewmodel.AodBurnInViewModel
 import com.android.systemui.keyguard.ui.viewmodel.KeyguardClockViewModel
 import com.android.systemui.keyguard.ui.viewmodel.KeyguardRootViewModel
+import com.android.systemui.lockscreen.LockScreenWidgetsLayout
 import com.android.systemui.plugins.keyguard.ui.clocks.ClockController
 import com.android.systemui.plugins.keyguard.ui.clocks.ClockFaceLayout
 import com.android.systemui.plugins.keyguard.ui.clocks.ClockViewIds
@@ -175,31 +176,36 @@ constructor(
                 UserHandle.USER_CURRENT
             ) != 0
 
-            val potentialBarrierViews = if (isCustomClockEnabled) {
-                listOf(
-                    R.id.clock_ls,
-                    R.id.aod_ls,
-                    R.id.keyguard_slice_view,
-                    R.id.keyguard_weather,
-                    R.id.default_weather_image,
-                    R.id.default_weather_text,
-                    R.id.keyguard_info_widgets,
-                    R.id.keyguard_widgets,
+            val includeWidgetsInTopBarrier =
+                LockScreenWidgetsLayout.isPlacedUnderClock(
+                    context,
+                    keyguardClockViewModel.isLargeClockVisible.value,
                 )
-            } else {
-                listOf(
-                    ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL,
-                    R.id.lockscreen_clock_view,
-                    sharedR.id.bc_smartspace_view,
-                    sharedR.id.date_smartspace_view,
-                    R.id.aod_ls,
-                    R.id.keyguard_slice_view,
-                    R.id.keyguard_weather,
-                    R.id.default_weather_image,
-                    R.id.default_weather_text,
-                    R.id.keyguard_info_widgets,
-                    R.id.keyguard_widgets,
-                )
+
+            val potentialBarrierViews = buildList {
+                if (isCustomClockEnabled) {
+                    add(R.id.clock_ls)
+                    add(R.id.aod_ls)
+                    add(R.id.keyguard_slice_view)
+                    add(R.id.keyguard_weather)
+                    add(R.id.default_weather_image)
+                    add(R.id.default_weather_text)
+                    add(R.id.keyguard_info_widgets)
+                } else {
+                    add(ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL)
+                    add(R.id.lockscreen_clock_view)
+                    add(sharedR.id.bc_smartspace_view)
+                    add(sharedR.id.date_smartspace_view)
+                    add(R.id.aod_ls)
+                    add(R.id.keyguard_slice_view)
+                    add(R.id.keyguard_weather)
+                    add(R.id.default_weather_image)
+                    add(R.id.default_weather_text)
+                    add(R.id.keyguard_info_widgets)
+                }
+                if (includeWidgetsInTopBarrier) {
+                    add(R.id.keyguard_widgets)
+                }
             }
 
             val barrierViews = potentialBarrierViews
@@ -270,12 +276,27 @@ constructor(
         constraints.apply {
             connect(ClockViewIds.LOCKSCREEN_CLOCK_VIEW_LARGE, START, PARENT_ID, START)
             connect(ClockViewIds.LOCKSCREEN_CLOCK_VIEW_LARGE, END, guideline, END)
-            connect(
-                ClockViewIds.LOCKSCREEN_CLOCK_VIEW_LARGE,
-                BOTTOM,
-                R.id.device_entry_icon_view,
-                TOP,
-            )
+            val reanchorLargeClockToWidgets =
+                LockScreenWidgetsLayout.isEnabled(context) &&
+                    keyguardClockViewModel.isLargeClockVisible.value &&
+                    !LockScreenWidgetsLayout.isCustomClockEnabled(context) &&
+                    constraints.getConstraint(R.id.keyguard_widgets) != null
+            if (reanchorLargeClockToWidgets) {
+                connect(
+                    ClockViewIds.LOCKSCREEN_CLOCK_VIEW_LARGE,
+                    BOTTOM,
+                    R.id.keyguard_widgets,
+                    TOP,
+                )
+                setGoneMargin(ClockViewIds.LOCKSCREEN_CLOCK_VIEW_LARGE, BOTTOM, 0)
+            } else {
+                connect(
+                    ClockViewIds.LOCKSCREEN_CLOCK_VIEW_LARGE,
+                    BOTTOM,
+                    R.id.device_entry_icon_view,
+                    TOP,
+                )
+            }
             val largeClockTopMargin =
                 keyguardClockViewModel.getLargeClockTopMargin() +
                     context.resources.getDimensionPixelSize(
@@ -335,6 +356,26 @@ constructor(
                         0
                     }
 
+            val widgetsUnderClockHeight =
+                if (
+                    LockScreenWidgetsLayout.isPlacedUnderClock(
+                        context,
+                        keyguardClockViewModel.isLargeClockVisible.value,
+                    )
+                ) {
+                    val rowHeight = LockScreenWidgetsLayout.estimateHeightPx(context)
+                    if (rowHeight > 0) {
+                        rowHeight +
+                            (LockScreenWidgetsLayout.ROW_CLOCK_GAP_DP *
+                                    context.resources.displayMetrics.density)
+                                .toInt()
+                    } else {
+                        0
+                    }
+                } else {
+                    0
+                }
+
             if (keyguardClockViewModel.shouldDateWeatherBeBelowSmallClock.value) {
                 val dateWeatherSmartspaceHeight =
                     context.resources
@@ -343,11 +384,15 @@ constructor(
                 clockInteractor.setNotificationStackDefaultTop(
                     smallClockBottom +
                         dateWeatherSmartspaceHeight +
+                        widgetsUnderClockHeight +
                         marginBetweenSmartspaceAndNotification
                 )
             } else {
                 clockInteractor.setNotificationStackDefaultTop(
-                    (smallClockBottom + marginBetweenSmartspaceAndNotification).toFloat()
+                    (smallClockBottom +
+                            widgetsUnderClockHeight +
+                            marginBetweenSmartspaceAndNotification)
+                        .toFloat()
                 )
             }
         }

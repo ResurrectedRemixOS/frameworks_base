@@ -12,171 +12,202 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
- *
  */
 package com.android.systemui.keyguard.ui.view.layout.sections
 
 import android.content.Context
-import android.util.Log
+import android.content.res.Configuration
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.constraintlayout.widget.Barrier
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintSet
+import com.android.systemui.keyguard.domain.interactor.KeyguardBlueprintInteractor
 import com.android.systemui.keyguard.shared.model.KeyguardSection
-import com.android.systemui.res.R
-import javax.inject.Inject
+import com.android.systemui.keyguard.ui.view.layout.blueprints.transitions.IntraBlueprintTransition
+import com.android.systemui.keyguard.ui.viewmodel.DeviceEntryIconViewModel
+import com.android.systemui.keyguard.ui.viewmodel.KeyguardClockViewModel
 import com.android.systemui.lockscreen.LockScreenWidgets
 import com.android.systemui.lockscreen.LockScreenWidgetsController
-import com.android.systemui.shared.R as sharedR
+import com.android.systemui.lockscreen.LockScreenWidgetsLayout
 import com.android.systemui.plugins.keyguard.ui.clocks.ClockViewIds
+import com.android.systemui.res.R
+import com.android.systemui.rr.nowbar.NowBarRepository
+import com.android.systemui.shared.R as sharedR
+import dagger.Lazy
+import javax.inject.Inject
 
 class KeyguardWidgetViewSection
 @Inject
 constructor(
     private val context: Context,
     private val controllerFactory: LockScreenWidgetsController.Factory,
+    private val keyguardClockViewModel: KeyguardClockViewModel,
+    private val nowBarRepository: NowBarRepository,
+    private val deviceEntryIconViewModel: Lazy<DeviceEntryIconViewModel>,
+    private val keyguardBlueprintInteractor: Lazy<KeyguardBlueprintInteractor>,
 ) : KeyguardSection() {
 
     private var widgetView: LockScreenWidgets? = null
-    private val TAG = "KeyguardWidgetViewSection"
-
-    private fun createWidgetView(): LockScreenWidgets? {
-        Log.d(TAG, "Creating LockScreenWidgets view")
-        return try {
-            val layoutInflater = android.view.LayoutInflater.from(context)
-            // Try to inflate from your actual layout file
-            val view = layoutInflater.inflate(R.layout.keyguard_clock_widgets, null) as LockScreenWidgets
-            
-            view.apply {
-                // Override the ID to match what the keyguard system expects
-                id = R.id.keyguard_widgets
-                layoutParams = ConstraintLayout.LayoutParams(
-                    ConstraintLayout.LayoutParams.MATCH_PARENT,
-                    ConstraintLayout.LayoutParams.WRAP_CONTENT
-                )
-                visibility = View.VISIBLE
-            }
-            
-            Log.d(TAG, "Successfully inflated LockScreenWidgets from keyguard_clock_widgets layout")
-            view
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to inflate from keyguard_clock_widgets, trying direct instantiation", e)
-            try {
-                // Create a dummy AttributeSet for direct instantiation
-                val parser = context.resources.getLayout(android.R.layout.simple_list_item_1)
-                val attrs = android.util.Xml.asAttributeSet(parser)
-                
-                LockScreenWidgets(context, attrs).apply {
-                    id = R.id.keyguard_widgets
-                    layoutParams = ConstraintLayout.LayoutParams(
-                        ConstraintLayout.LayoutParams.MATCH_PARENT,
-                        ConstraintLayout.LayoutParams.WRAP_CONTENT
-                    )
-                    visibility = View.VISIBLE
-                }
-            } catch (e2: Exception) {
-                Log.e(TAG, "Failed to create LockScreenWidgets directly", e2)
-                null
-            }
-        }
-    }
+    private var controller: LockScreenWidgetsController? = null
 
     override fun addViews(constraintLayout: ConstraintLayout) {
-        Log.d(TAG, "addViews called")
-        
-        // Check if the widget view already exists in the layout
-        val existingView = constraintLayout.findViewById<View?>(R.id.keyguard_widgets)
-        
-        if (existingView != null) {
-            Log.d(TAG, "Found existing widget view")
-            widgetView = existingView as? LockScreenWidgets
+        val existing = constraintLayout.findViewById<View?>(R.id.keyguard_widgets)
+        if (existing is LockScreenWidgets) {
+            widgetView = existing
             return
         }
-        
-        // Check if we already have a widget view instance
-        if (widgetView != null) {
-            Log.d(TAG, "Reusing existing widget view instance")
-            // Remove from any previous parent
-            (widgetView?.parent as? ViewGroup)?.removeView(widgetView)
-        } else {
-            Log.d(TAG, "Creating new widget view")
-            widgetView = createWidgetView()
-        }
-        
-        widgetView?.let { view ->
-            view.attachController(controllerFactory.create(view))
-            try {
-                constraintLayout.addView(view)
-                Log.d(TAG, "Successfully added widget view to constraint layout")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to add widget view", e)
-            }
-        }
+        val view =
+            widgetView?.also { (it.parent as? ViewGroup)?.removeView(it) }
+                ?: (LayoutInflater.from(context)
+                    .inflate(R.layout.keyguard_clock_widgets, constraintLayout, false)
+                    as LockScreenWidgets)
+                    .apply { id = R.id.keyguard_widgets }
+        widgetView = view
+        val ctrl =
+            controller
+                ?: controllerFactory.create(view).also {
+                    it.setOnLayoutChangedListener {
+                        keyguardBlueprintInteractor
+                            .get()
+                            .refreshBlueprint(IntraBlueprintTransition.Type.DefaultTransition)
+                    }
+                    controller = it
+                }
+        view.attachController(ctrl)
+        constraintLayout.addView(view)
     }
 
-    override fun bindData(constraintLayout: ConstraintLayout) {
-        Log.d(TAG, "bindData called")
-        // Ensure the widget view is properly initialized and visible
-        widgetView?.let { view ->
-            if (view.visibility != View.VISIBLE) {
-                view.visibility = View.VISIBLE
-                Log.d(TAG, "Set widget view visibility to VISIBLE")
-            }
-            
-            // Force a layout pass to ensure the view is measured and laid out
-            view.requestLayout()
-        }
-    }
+    override fun bindData(constraintLayout: ConstraintLayout) {}
 
     override fun applyConstraints(constraintSet: ConstraintSet) {
-        widgetView ?: run {
-            Log.w(TAG, "Widget view is null, skipping constraints")
-            return
-        }
-
-        try {
-            constraintSet.apply {
-                connect(R.id.keyguard_widgets, ConstraintSet.START, ConstraintSet.PARENT_ID, ConstraintSet.START)
-                connect(R.id.keyguard_widgets, ConstraintSet.END, ConstraintSet.PARENT_ID, ConstraintSet.END)
-
-                // Always chain below keyguard_info_widgets, to keep a fixed order:
-                // clock -> smartspace -> keyguard_info_widgets -> keyguard_widgets
-                val topAnchor = if (constraintSet.getConstraint(R.id.keyguard_info_widgets) != null) {
-                    R.id.keyguard_info_widgets
-                } else {
-                    // Fallback chain if info widgets aren't present for some reason
-                    sequenceOf(
-                        sharedR.id.bc_smartspace_view,
-                        R.id.clock_ls,
-                        ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL,
-                    ).firstOrNull { constraintSet.getConstraint(it) != null }
-                        ?: ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL
-                }
-
-                connect(R.id.keyguard_widgets, ConstraintSet.TOP, topAnchor, ConstraintSet.BOTTOM, 8)
-
-                constrainHeight(R.id.keyguard_widgets, ConstraintSet.WRAP_CONTENT)
-                constrainWidth(R.id.keyguard_widgets, ConstraintSet.MATCH_CONSTRAINT)
-                setMargin(R.id.keyguard_widgets, ConstraintSet.START, 0)
-                setMargin(R.id.keyguard_widgets, ConstraintSet.END, 0)
-                setElevation(R.id.keyguard_widgets, 2f)
+        if (widgetView == null) return
+        val density = context.resources.displayMetrics.density
+        val insetPx = (LockScreenWidgetsLayout.ROW_INSET_DP * density).toInt()
+        val endTarget =
+            if (constraintSet.getConstraint(R.id.split_shade_guideline) != null) {
+                R.id.split_shade_guideline
+            } else {
+                ConstraintSet.PARENT_ID
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to apply constraints", e)
+        val isCustomClock = LockScreenWidgetsLayout.isCustomClockEnabled(context)
+        val placeUnderClock =
+            LockScreenWidgetsLayout.isPlacedUnderClock(
+                context,
+                keyguardClockViewModel.isLargeClockVisible.value,
+            )
+
+        constraintSet.apply {
+            constrainWidth(R.id.keyguard_widgets, ConstraintSet.MATCH_CONSTRAINT)
+            constrainHeight(R.id.keyguard_widgets, ConstraintSet.WRAP_CONTENT)
+            connect(
+                R.id.keyguard_widgets,
+                ConstraintSet.START,
+                ConstraintSet.PARENT_ID,
+                ConstraintSet.START,
+                insetPx,
+            )
+            connect(
+                R.id.keyguard_widgets,
+                ConstraintSet.END,
+                endTarget,
+                ConstraintSet.END,
+                insetPx,
+            )
+
+            if (placeUnderClock) {
+                val anchorCandidates =
+                    if (isCustomClock) {
+                        intArrayOf(
+                            R.id.clock_ls,
+                            R.id.aod_ls,
+                            R.id.keyguard_slice_view,
+                            R.id.keyguard_weather,
+                            R.id.default_weather_image,
+                            R.id.default_weather_text,
+                        )
+                    } else {
+                        intArrayOf(
+                            ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL,
+                            R.id.lockscreen_clock_view,
+                            sharedR.id.bc_smartspace_view,
+                            sharedR.id.date_smartspace_view,
+                            R.id.aod_ls,
+                            R.id.keyguard_slice_view,
+                            R.id.keyguard_weather,
+                            R.id.default_weather_image,
+                            R.id.default_weather_text,
+                        )
+                    }
+                val anchorIds =
+                    anchorCandidates
+                        .filter {
+                            constraintSet.getConstraint(it) != null ||
+                                (!isCustomClock && it == ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL)
+                        }
+                        .toIntArray()
+                if (anchorIds.isNotEmpty()) {
+                    createBarrier(R.id.rr_widgets_anchor, Barrier.BOTTOM, 0, *anchorIds)
+                    clear(R.id.keyguard_widgets, ConstraintSet.BOTTOM)
+                    connect(
+                        R.id.keyguard_widgets,
+                        ConstraintSet.TOP,
+                        R.id.rr_widgets_anchor,
+                        ConstraintSet.BOTTOM,
+                        (LockScreenWidgetsLayout.ROW_CLOCK_GAP_DP * density).toInt(),
+                    )
+                }
+            } else {
+                clear(R.id.keyguard_widgets, ConstraintSet.TOP)
+                val sensorGapPx = (LockScreenWidgetsLayout.ROW_SENSOR_GAP_DP * density).toInt()
+                val nowBarAbove =
+                    nowBarRepository.settings.enabled &&
+                        nowBarRepository.settings.look.aboveFingerprint &&
+                        isUdfpsPlaced()
+                if (nowBarAbove) {
+                    connect(
+                        R.id.keyguard_widgets,
+                        ConstraintSet.BOTTOM,
+                        R.id.now_bar,
+                        ConstraintSet.TOP,
+                        (LockScreenWidgetsLayout.ROW_NOWBAR_GAP_DP * density).toInt(),
+                    )
+                    setGoneMargin(R.id.keyguard_widgets, ConstraintSet.BOTTOM, sensorGapPx)
+                } else {
+                    connect(
+                        R.id.keyguard_widgets,
+                        ConstraintSet.BOTTOM,
+                        R.id.device_entry_icon_view,
+                        ConstraintSet.TOP,
+                        sensorGapPx,
+                    )
+                }
+                createBarrier(
+                    R.id.nssl_placeholder_barrier_bottom,
+                    Barrier.TOP,
+                    0,
+                    *intArrayOf(
+                        R.id.device_entry_icon_view,
+                        R.id.ambient_indication_container,
+                        R.id.now_bar,
+                        R.id.keyguard_widgets,
+                    ),
+                )
+            }
         }
     }
 
     override fun removeViews(constraintLayout: ConstraintLayout) {
-        Log.d(TAG, "removeViews called")
-        widgetView?.let { view ->
-            try {
-                constraintLayout.removeView(view)
-                Log.d(TAG, "Successfully removed widget view")
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to remove widget view", e)
-            }
-        }
+        widgetView?.let { constraintLayout.removeView(it) }
         widgetView = null
+        controller = null
+    }
+
+    private fun isUdfpsPlaced(): Boolean {
+        val viewModel = deviceEntryIconViewModel.get()
+        return viewModel.isUdfpsSupported.value &&
+            viewModel.udfpsLocation.value != null &&
+            context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
     }
 }

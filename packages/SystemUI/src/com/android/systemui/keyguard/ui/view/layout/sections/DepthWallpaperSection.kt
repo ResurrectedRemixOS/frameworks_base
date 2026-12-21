@@ -82,6 +82,7 @@ constructor(
                 R.id.keyguard_settings_button,
                 R.id.keyguard_slice_view,
                 R.id.keyguard_weather,
+                R.id.keyguard_widgets,
                 sharedR.id.bc_smartspace_view,
                 sharedR.id.date_smartspace_view,
                 sharedR.id.date_smartspace_view_large,

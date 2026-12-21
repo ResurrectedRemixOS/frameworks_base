@@ -201,6 +201,11 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
 
     private final View mView;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
+    @Nullable private Runnable mOnLayoutChangedListener;
+
+    public void setOnLayoutChangedListener(@Nullable Runnable listener) {
+        mOnLayoutChangedListener = listener;
+    }
 
     @SysUISingleton
     public static class Factory {
@@ -994,12 +999,20 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
             cr.registerContentObserver(Settings.System.getUriFor(LOCKSCREEN_WIDGETS_EXTRAS), false, this);
             cr.registerContentObserver(Settings.System.getUriFor(LOCKSCREEN_WIDGETS_STYLE), false, this);
             cr.registerContentObserver(Settings.System.getUriFor(LOCKSCREEN_WIDGETS_TRANSPARENCY), false, this);
-            updateSettings();
+            cr.registerContentObserver(Settings.System.getUriFor(LockScreenWidgetsLayout.KEY_LAYOUT), false, this);
+            cr.registerContentObserver(Settings.System.getUriFor(LockScreenWidgetsLayout.KEY_POSITION), false, this);
+            cr.registerContentObserver(Settings.System.getUriFor(LockScreenWidgetsLayout.KEY_SIZE), false, this);
+            cr.registerContentObserver(Settings.System.getUriFor("now_bar"), false, this);
+            cr.registerContentObserver(Settings.System.getUriFor("now_bar_above_fingerprint"), false, this);
+            updateSettings(false);
         }
         void unobserve() {
             mContext.getContentResolver().unregisterContentObserver(this);
         }
         void updateSettings() {
+            updateSettings(true);
+        }
+        void updateSettings(boolean notifyLayout) {
             ContentResolver cr = mContext.getContentResolver();
             mLockscreenWidgetsEnabled = Settings.System.getInt(cr, LOCKSCREEN_WIDGETS_ENABLED, 0) == 1;
             mMainLockscreenWidgetsList = Settings.System.getString(cr, LOCKSCREEN_WIDGETS);
@@ -1013,6 +1026,9 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
                 mSecondaryWidgetsList = Arrays.asList(mSecondaryLockscreenWidgetsList.split(","));
             }
             updateWidgetViews();
+            if (notifyLayout && mOnLayoutChangedListener != null) {
+                mOnLayoutChangedListener.run();
+            }
         }
     }
 
