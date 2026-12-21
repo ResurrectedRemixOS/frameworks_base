@@ -147,7 +147,9 @@ constructor(
         val shown = specs.filter { it.visible }
         currentSpecs = shown
         currentStyle = style
-        pageCount = ((shown.maxOfOrNull { it.page } ?: 0) + 1).coerceAtLeast(1)
+        val pages = ((shown.maxOfOrNull { it.page } ?: 0) + 1).coerceAtLeast(1)
+        if (pages == 1 && pageCount > 1) for (tile in tiles.values) tile.translationX = 0f
+        pageCount = pages
         if (page >= pageCount) {
             page = pageCount - 1
             offset = page.toFloat()
