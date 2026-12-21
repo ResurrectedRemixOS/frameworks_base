@@ -55,11 +55,10 @@ import com.android.settingslib.net.DataUsageController;
 import com.android.settingslib.Utils;
 
 import com.android.systemui.res.R;
-import com.android.systemui.Dependency;
 import com.android.systemui.animation.Expandable;
 import com.android.systemui.animation.view.LaunchableImageView;
 import com.android.systemui.animation.view.LaunchableFAB;
-import com.android.systemui.plugins.ActivityStarter;
+import com.android.systemui.dagger.SysUISingleton;
 import com.android.systemui.plugins.statusbar.StatusBarStateController;
 import com.android.systemui.statusbar.StatusBarState;
 import com.android.systemui.bluetooth.ui.viewModel.BluetoothDetailsContentViewModel;
@@ -76,16 +75,18 @@ import com.android.systemui.statusbar.connectivity.NetworkController;
 import com.android.systemui.statusbar.connectivity.SignalCallback;
 import com.android.systemui.statusbar.connectivity.MobileDataIndicators;
 import com.android.systemui.statusbar.connectivity.WifiIndicators;
-import com.android.systemui.util.MediaSessionManagerHelper;
-import com.android.internal.util.lunaris.VibrationUtils;
+
+import dagger.Lazy;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import com.android.internal.util.lunaris.OmniJawsClient;
+import javax.inject.Inject;
 
-public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObserver, MediaSessionManagerHelper.MediaMetadataListener {
+import com.android.internal.util.android.OmniJawsClient;
+
+public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObserver {
 
     private static final String LOCKSCREEN_WIDGETS_ENABLED =
             "lockscreen_widgets_enabled";
@@ -140,14 +141,13 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
 
     private final AccessPointController mAccessPointController;
     private final BluetoothController mBluetoothController;
-    private final BluetoothDetailsContentViewModel mBluetoothDetailsContentViewModel;
+    private final Lazy<BluetoothDetailsContentViewModel> mBluetoothDetailsContentViewModel;
     private final ConfigurationController mConfigurationController;
     private final DataUsageController mDataController;
     private final FlashlightController mFlashlightController;
     private final InternetDialogManager mInternetDialogManager;
     private final NetworkController mNetworkController;
     private final StatusBarStateController mStatusBarStateController;
-    private final MediaSessionManagerHelper mMediaSessionManagerHelper;
     private final LockscreenWidgetsObserver mLockscreenWidgetsObserver;
     private final ActivityLauncherUtils mActivityLauncherUtils;
     private final HotspotController mHotspotController;
@@ -202,22 +202,84 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
     private final View mView;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
 
-    public LockScreenWidgetsController(View view) {
+    @SysUISingleton
+    public static class Factory {
+        private final AccessPointController mAccessPointController;
+        private final BluetoothController mBluetoothController;
+        private final Lazy<BluetoothDetailsContentViewModel> mBluetoothDetailsContentViewModel;
+        private final ConfigurationController mConfigurationController;
+        private final FlashlightController mFlashlightController;
+        private final InternetDialogManager mInternetDialogManager;
+        private final NetworkController mNetworkController;
+        private final StatusBarStateController mStatusBarStateController;
+        private final HotspotController mHotspotController;
+        private final ActivityLauncherUtils mActivityLauncherUtils;
+
+        @Inject
+        public Factory(
+                AccessPointController accessPointController,
+                BluetoothController bluetoothController,
+                Lazy<BluetoothDetailsContentViewModel> bluetoothDetailsContentViewModel,
+                ConfigurationController configurationController,
+                FlashlightController flashlightController,
+                InternetDialogManager internetDialogManager,
+                NetworkController networkController,
+                StatusBarStateController statusBarStateController,
+                HotspotController hotspotController,
+                ActivityLauncherUtils activityLauncherUtils) {
+            mAccessPointController = accessPointController;
+            mBluetoothController = bluetoothController;
+            mBluetoothDetailsContentViewModel = bluetoothDetailsContentViewModel;
+            mConfigurationController = configurationController;
+            mFlashlightController = flashlightController;
+            mInternetDialogManager = internetDialogManager;
+            mNetworkController = networkController;
+            mStatusBarStateController = statusBarStateController;
+            mHotspotController = hotspotController;
+            mActivityLauncherUtils = activityLauncherUtils;
+        }
+
+        public LockScreenWidgetsController create(View view) {
+            return new LockScreenWidgetsController(
+                    view,
+                    mAccessPointController,
+                    mBluetoothController,
+                    mBluetoothDetailsContentViewModel,
+                    mConfigurationController,
+                    mFlashlightController,
+                    mInternetDialogManager,
+                    mNetworkController,
+                    mStatusBarStateController,
+                    mHotspotController,
+                    mActivityLauncherUtils);
+        }
+    }
+
+    public LockScreenWidgetsController(
+            View view,
+            AccessPointController accessPointController,
+            BluetoothController bluetoothController,
+            Lazy<BluetoothDetailsContentViewModel> bluetoothDetailsContentViewModel,
+            ConfigurationController configurationController,
+            FlashlightController flashlightController,
+            InternetDialogManager internetDialogManager,
+            NetworkController networkController,
+            StatusBarStateController statusBarStateController,
+            HotspotController hotspotController,
+            ActivityLauncherUtils activityLauncherUtils) {
         mView = view;
         mContext = mView.getContext();
-        mAccessPointController = Dependency.get(AccessPointController.class);
-        mBluetoothDetailsContentViewModel = Dependency.get(BluetoothDetailsContentViewModel.class);
-        mConfigurationController = Dependency.get(ConfigurationController.class);
-        mFlashlightController = Dependency.get(FlashlightController.class);
-        mInternetDialogManager = Dependency.get(InternetDialogManager.class);
-        mStatusBarStateController = Dependency.get(StatusBarStateController.class);
-        mBluetoothController = Dependency.get(BluetoothController.class);
-        mNetworkController = Dependency.get(NetworkController.class);
+        mAccessPointController = accessPointController;
+        mBluetoothDetailsContentViewModel = bluetoothDetailsContentViewModel;
+        mConfigurationController = configurationController;
+        mFlashlightController = flashlightController;
+        mInternetDialogManager = internetDialogManager;
+        mStatusBarStateController = statusBarStateController;
+        mBluetoothController = bluetoothController;
+        mNetworkController = networkController;
         mDataController = mNetworkController.getMobileDataController();
-        mHotspotController = Dependency.get(HotspotController.class);
-        mMediaSessionManagerHelper = MediaSessionManagerHelper.Companion.getInstance(mContext);
-
-        mActivityLauncherUtils = new ActivityLauncherUtils(mContext);
+        mHotspotController = hotspotController;
+        mActivityLauncherUtils = activityLauncherUtils;
 
         mLockscreenWidgetsObserver = new LockscreenWidgetsObserver();
 
@@ -299,12 +361,6 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
             isFlashOn = mFlashlightController.isEnabled() && available;
             updateTorchButtonState();
         }
-        // Add the missing method
-        @Override
-        public void onFlashlightStrengthChanged(int level) {
-            // Handle flashlight strength changes if needed
-            updateTorchButtonState();
-        }
     };
 
     private void initResources() {
@@ -335,10 +391,8 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
         mConfigurationController.addCallback(mConfigurationListener);
         mStatusBarStateController.addCallback(mStatusBarStateListener);
         mStatusBarStateListener.onDozingChanged(mStatusBarStateController.isDozing());
-        mMediaSessionManagerHelper.addMediaMetadataListener(this);
         mLockscreenWidgetsObserver.observe();
         updateWidgetViews();
-        updateMediaPlaybackState();
     }
 
     public void unregisterCallbacks() {
@@ -368,7 +422,6 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
         }
         mLockscreenWidgetsObserver.unobserve();
         mHandler.removeCallbacksAndMessages(null);
-        mMediaSessionManagerHelper.removeMediaMetadataListener(this);
     }
 
     public void initViews() {
@@ -561,13 +614,9 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
                 stringRes = R.string.calculator;
                 break;
             case "media":
-                clickListener = v -> toggleMediaPlaybackState();
-                longClickListener = v -> { showMediaDialog(v); return true; };
-                drawableRes = R.drawable.ic_media_play;
-                stringRes = R.string.controls_media_button_play;
-                if (iv != null) mediaButton = iv;
-                if (efab != null) mediaButtonFab = efab;
-                break;
+                if (iv != null) iv.setVisibility(View.GONE);
+                if (efab != null) efab.setVisibility(View.GONE);
+                return;
             case "weather":
                 clickListener = v -> mActivityLauncherUtils.launchWeatherApp();
                 drawableRes = R.drawable.ic_weather;
@@ -607,7 +656,6 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
             } else {
                 efab.setOnLongClickListener(null);
             }
-            if (mediaButtonFab == efab) attachSwipeGesture(efab);
         }
         if (iv != null) {
             iv.setOnClickListener(clickListener);
@@ -618,47 +666,6 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
             }
             iv.setImageResource(drawableRes);
         }
-    }
-
-    private void attachSwipeGesture(LaunchableFAB efab) {
-        final boolean[] mIsSwiping = {false};
-        final GestureDetector gestureDetector = new GestureDetector(mContext,
-                new GestureDetector.SimpleOnGestureListener() {
-            private static final int SWIPE_THRESHOLD = 100;
-            private static final int SWIPE_VELOCITY_THRESHOLD = 100;
-            @Override
-            public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
-                float diffX = e2.getX() - e1.getX();
-                if (Math.abs(diffX) > SWIPE_THRESHOLD && Math.abs(velocityX) > SWIPE_VELOCITY_THRESHOLD) {
-                    mIsSwiping[0] = true;
-                    if (diffX > 0) {
-                        dispatchMediaKeyWithWakeLockToMediaSession(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
-                    } else {
-                        dispatchMediaKeyWithWakeLockToMediaSession(KeyEvent.KEYCODE_MEDIA_NEXT);
-                    }
-                    VibrationUtils.triggerVibration(mContext, 2);
-                    return true;
-                }
-                return false;
-            }
-            @Override
-            public void onLongPress(MotionEvent e) {
-                super.onLongPress(e);
-                mIsLongPress = true;
-                showMediaDialog(efab);
-                mHandler.postDelayed(() -> mIsLongPress = false, 2500);
-            }
-        });
-        efab.setOnTouchListener((v, event) -> {
-            gestureDetector.onTouchEvent(event);
-            if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                mIsSwiping[0] = false;
-            }
-            if (event.getAction() == MotionEvent.ACTION_UP && !mIsSwiping[0] && !mIsLongPress) {
-                v.performClick();
-            }
-            return true;
-        });
     }
 
     private void setButtonActiveState(LaunchableImageView iv, LaunchableFAB efab, boolean active) {
@@ -690,59 +697,6 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
             efab.setBackgroundTintList(ColorStateList.valueOf(bgTint));
             efab.setIconTint(efab == weatherButtonFab ? null : ColorStateList.valueOf(tintColor));
             efab.setTextColor(tintColor);
-        }
-    }
-
-    private void toggleMediaPlaybackState() {
-        if (mMediaSessionManagerHelper.isMediaPlaying()) {
-            dispatchMediaKeyWithWakeLockToMediaSession(KeyEvent.KEYCODE_MEDIA_PAUSE);
-        } else {
-            dispatchMediaKeyWithWakeLockToMediaSession(KeyEvent.KEYCODE_MEDIA_PLAY);
-        }
-    }
-
-    private void showMediaDialog(View view) {
-        String lastMediaPkg = getLastUsedMedia();
-        if (TextUtils.isEmpty(lastMediaPkg)) return;
-        if (!(mView instanceof LockScreenWidgets)) return;
-        mHandler.post(() -> {
-            ((LockScreenWidgets) mView).showMediaDialog(view, lastMediaPkg);
-            VibrationUtils.triggerVibration(mContext, 2);
-        });
-    }
-
-    private String getLastUsedMedia() {
-        return Settings.System.getString(mContext.getContentResolver(), "media_session_last_package_name");
-    }
-
-    private void dispatchMediaKeyWithWakeLockToMediaSession(final int keycode) {
-        final MediaSessionLegacyHelper helper = MediaSessionLegacyHelper.getHelper(mContext);
-        if (helper == null) return;
-        KeyEvent event = new KeyEvent(SystemClock.uptimeMillis(), SystemClock.uptimeMillis(),
-                KeyEvent.ACTION_DOWN, keycode, 0);
-        helper.sendMediaButtonEvent(event, true);
-        event = KeyEvent.changeAction(event, KeyEvent.ACTION_UP);
-        helper.sendMediaButtonEvent(event, true);
-        mHandler.postDelayed(this::updateMediaPlaybackState, 250);
-    }
-
-    private void updateMediaPlaybackState() {
-        boolean isPlaying = mMediaSessionManagerHelper.isMediaPlaying();
-        int stateIcon = isPlaying ? R.drawable.ic_media_pause : R.drawable.ic_media_play;
-        if (mediaButton != null) {
-            mediaButton.setImageResource(stateIcon);
-            setButtonActiveState(mediaButton, null, isPlaying);
-        }
-        if (mediaButtonFab != null) {
-            MediaMetadata meta = mMediaSessionManagerHelper.getCurrentMediaMetadata();
-            String trackTitle = meta != null ? meta.getString(MediaMetadata.METADATA_KEY_TITLE) : "";
-            if (!TextUtils.isEmpty(trackTitle) && !trackTitle.equals(mLastTrackTitle)) {
-                mLastTrackTitle = trackTitle;
-            }
-            final boolean canShowTitle = isPlaying || !TextUtils.isEmpty(mLastTrackTitle);
-            mediaButtonFab.setIcon(mContext.getDrawable(stateIcon));
-            mediaButtonFab.setText(canShowTitle ? mLastTrackTitle : mContext.getString(R.string.controls_media_button_play));
-            setButtonActiveState(null, mediaButtonFab, isPlaying);
         }
     }
 
@@ -782,7 +736,6 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
         mHandler.post(() -> mInternetDialogManager.create(true,
                 mAccessPointController.canConfigMobileData(),
                 mAccessPointController.canConfigWifi(), Expandable.fromView(view)));
-        VibrationUtils.triggerVibration(mContext, 2);
     }
 
     private void toggleRingerMode() {
@@ -876,8 +829,7 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
     }
 
     private void showBluetoothDialog(View view) {
-        mHandler.post(() -> mBluetoothDetailsContentViewModel.showDialog(Expandable.fromView(view)));
-        VibrationUtils.triggerVibration(mContext, 2);
+        mHandler.post(() -> mBluetoothDetailsContentViewModel.get().showDialog(Expandable.fromView(view)));
     }
 
     private void updateBtState() {
@@ -1025,12 +977,6 @@ public class LockScreenWidgetsController implements OmniJawsClient.OmniJawsObser
         return (mMainLockscreenWidgetsList != null && mMainLockscreenWidgetsList.contains(widget))
                 || (mSecondaryLockscreenWidgetsList != null && mSecondaryLockscreenWidgetsList.contains(widget));
     }
-
-    @Override
-    public void onMediaMetadataChanged() { updateMediaPlaybackState(); }
-
-    @Override
-    public void onPlaybackStateChanged() { updateMediaPlaybackState(); }
 
     private class LockscreenWidgetsObserver extends ContentObserver {
         public LockscreenWidgetsObserver() {

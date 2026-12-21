@@ -27,6 +27,7 @@ import com.android.systemui.keyguard.shared.model.KeyguardSection
 import com.android.systemui.res.R
 import javax.inject.Inject
 import com.android.systemui.lockscreen.LockScreenWidgets
+import com.android.systemui.lockscreen.LockScreenWidgetsController
 import com.android.systemui.shared.R as sharedR
 import com.android.systemui.plugins.keyguard.ui.clocks.ClockViewIds
 
@@ -34,6 +35,7 @@ class KeyguardWidgetViewSection
 @Inject
 constructor(
     private val context: Context,
+    private val controllerFactory: LockScreenWidgetsController.Factory,
 ) : KeyguardSection() {
 
     private var widgetView: LockScreenWidgets? = null
@@ -103,6 +105,7 @@ constructor(
         }
         
         widgetView?.let { view ->
+            view.attachController(controllerFactory.create(view))
             try {
                 constraintLayout.addView(view)
                 Log.d(TAG, "Successfully added widget view to constraint layout")

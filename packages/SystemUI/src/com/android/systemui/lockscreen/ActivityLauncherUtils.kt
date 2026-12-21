@@ -24,18 +24,24 @@ import android.provider.MediaStore
 import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.annotation.StringRes
-import com.android.systemui.Dependency
+import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.res.R
+import javax.inject.Inject
 
-class ActivityLauncherUtils(private val context: Context) {
+@SysUISingleton
+class ActivityLauncherUtils
+@Inject
+constructor(
+    private val context: Context,
+    private val activityStarter: ActivityStarter,
+) {
 
     companion object {
         private const val PERSONALIZATIONS_ACTIVITY = "com.android.settings.Settings\$mistifySettingsLayoutActivity"
         private const val SERVICE_PACKAGE = "org.omnirom.omnijaws"
     }
 
-    private val activityStarter: ActivityStarter? = Dependency.get(ActivityStarter::class.java)
     private val packageManager: PackageManager = context.packageManager
 
     fun getInstalledMusicApp(): String {
@@ -49,7 +55,7 @@ class ActivityLauncherUtils(private val context: Context) {
     fun launchAppIfAvailable(launchIntent: Intent, @StringRes appTypeResId: Int) {
         val apps = packageManager.queryIntentActivities(launchIntent, PackageManager.MATCH_DEFAULT_ONLY)
         if (apps.isNotEmpty()) {
-            activityStarter?.startActivity(launchIntent, true)
+            activityStarter.startActivity(launchIntent, true)
         } else {
             showNoDefaultAppFoundToast(appTypeResId)
         }
@@ -61,7 +67,7 @@ class ActivityLauncherUtils(private val context: Context) {
         val voiceIntent = Intent(RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE).apply {
             putExtra(RecognizerIntent.EXTRA_SECURE, true)
         }
-        activityStarter?.startActivity(voiceIntent, true)
+        activityStarter.startActivity(voiceIntent, true)
     }
 
     fun launchCamera() {
@@ -87,7 +93,7 @@ class ActivityLauncherUtils(private val context: Context) {
         } else {
             Intent().setComponent(ComponentName("com.android.settings", className))
         }
-        activityStarter?.startActivity(intent, true)
+        activityStarter.startActivity(intent, true)
     }
 
     fun launchWeatherApp() {
@@ -110,7 +116,7 @@ class ActivityLauncherUtils(private val context: Context) {
         if (packageName.isNotEmpty()) {
             val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
             launchIntent?.let {
-                activityStarter?.startActivity(it, true)
+                activityStarter.startActivity(it, true)
             }
         }
     }
@@ -142,11 +148,11 @@ class ActivityLauncherUtils(private val context: Context) {
 
     fun startSettingsActivity() {
         val settingsIntent = Intent(android.provider.Settings.ACTION_SETTINGS)
-        activityStarter?.startActivity(settingsIntent, true)
+        activityStarter.startActivity(settingsIntent, true)
     }
 
     fun startIntent(intent: Intent) {
-        activityStarter?.startActivity(intent, true)
+        activityStarter.startActivity(intent, true)
     }
 
     private fun showNoDefaultAppFoundToast(@StringRes appTypeResId: Int) {

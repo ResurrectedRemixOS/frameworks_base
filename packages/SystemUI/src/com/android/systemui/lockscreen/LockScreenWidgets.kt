@@ -14,54 +14,40 @@ package com.android.systemui.lockscreen
 
 import android.content.Context
 import android.util.AttributeSet
-import android.view.View
 import android.widget.LinearLayout
-
-import com.android.internal.jank.InteractionJankMonitor
-
-import com.android.systemui.Dependency
-import com.android.systemui.animation.Expandable
-import com.android.systemui.animation.DialogCuj
-import com.android.systemui.animation.DialogTransitionAnimator
-import com.android.systemui.media.dialog.MediaOutputDialogManager
 
 class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(context, attrs) {
 
-    private val mViewController: LockScreenWidgetsController? = LockScreenWidgetsController(this)
+    private var viewController: LockScreenWidgetsController? = null
+    private var inflated = false
+
+    fun attachController(controller: LockScreenWidgetsController) {
+        if (viewController === controller) return
+        if (isAttachedToWindow) {
+            viewController?.unregisterCallbacks()
+        }
+        viewController = controller
+        if (inflated) {
+            controller.initViews()
+        }
+        if (isAttachedToWindow) {
+            controller.registerCallbacks()
+        }
+    }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        mViewController?.registerCallbacks()
+        viewController?.registerCallbacks()
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        mViewController?.unregisterCallbacks()
+        viewController?.unregisterCallbacks()
     }
 
     override fun onFinishInflate() {
         super.onFinishInflate()
-        mViewController?.initViews()
+        inflated = true
+        viewController?.initViews()
     }
-
-    fun showMediaDialog(view: View, lastMediaPackage: String) {
-        val packageName = lastMediaPackage.takeIf { it.isNotEmpty() } ?: return
-        Dependency.get(MediaOutputDialogManager::class.java)
-            .createAndShowWithController(
-                packageName,
-                true,
-                Expandable.fromView(view).dialogController()
-            )
-    }
-
-    private fun Expandable.dialogController(): DialogTransitionAnimator.Controller? {
-        return dialogTransitionController(
-            cuj =
-                DialogCuj(
-                    InteractionJankMonitor.CUJ_SHADE_DIALOG_OPEN,
-                    MediaOutputDialogManager.INTERACTION_JANK_TAG
-                )
-        )
-    }
-
 }
