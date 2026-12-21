@@ -144,6 +144,18 @@ constructor(
         nextStyle: LockWidgetStyleConfig,
         pillShape: Boolean,
     ) {
+        if (
+            !nextStyle.isAodOutline &&
+                nextSpec.active == targetRevealActive &&
+                pillShape == isPill &&
+                nextSpec == spec &&
+                nextStyle == style
+        ) {
+            toggleHoldUntilMs = 0L
+            updateRippleAndElevation()
+            syncBlurDrawable()
+            return
+        }
         val prevType = spec.type
         val prevAod = style.isAodOutline
         val tintChanged = style.tint != nextStyle.tint
