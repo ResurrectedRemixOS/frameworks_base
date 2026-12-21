@@ -77,7 +77,7 @@ constructor(
     private val usage: Lazy<UsageStatsManager>,
     private val userManager: UserManager,
     private val userTracker: UserTracker,
-    private val vibrator: Vibrator,
+    private val vibrator: Vibrator?,
     private val videoCamera: Lazy<VideoCameraQuickAffordanceConfig>,
     private val wifi: Lazy<WifiRepository>,
     private val zen: Lazy<ZenModeInteractor>,
@@ -91,7 +91,7 @@ constructor(
             "data" -> MobileDataWidget(host, mobile.get(), internetDialog.get(), accessPoints)
             "bt" -> BluetoothWidget(host, bluetooth, bluetoothDetails)
             "ringer",
-            "silent" -> RingerWidget(id, host, ringer, audio, vibrator.hasVibrator())
+            "silent" -> RingerWidget(id, host, ringer, audio, vibrator?.hasVibrator() == true)
             "hotspot" ->
                 HotspotWidget(
                     host,
@@ -103,7 +103,7 @@ constructor(
                 )
             "dnd" -> DndWidget(host, zen.get(), zenDialog, settingsPackage)
             "media" -> MediaWidget(host, mediaOutput.get())
-            "sound" -> SoundWidget(host, ringer, audio, vibrator.hasVibrator())
+            "sound" -> SoundWidget(host, ringer, audio, vibrator?.hasVibrator() == true)
             "brightness" -> BrightnessWidget(host, brightness.get(), brightnessPolicy.get())
             "volume" -> VolumeWidget(host, audio)
             "torchlevel" -> TorchLevelWidget(host, flashlightInteractor.get(), flashlight)
