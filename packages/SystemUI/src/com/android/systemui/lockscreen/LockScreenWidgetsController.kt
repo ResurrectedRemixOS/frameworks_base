@@ -26,7 +26,13 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
+import com.android.systemui.keyguard.domain.interactor.KeyguardTransitionInteractor
+import com.android.systemui.keyguard.shared.model.DozeStateModel
+import com.android.systemui.keyguard.shared.model.KeyguardState
+import com.android.systemui.keyguard.ui.viewmodel.KeyguardQuickAffordancesCombinedViewModel
+import com.android.systemui.keyguard.ui.viewmodel.KeyguardQuickAffordancesCombinedViewModelModule.Companion.LOCKSCREEN_INSTANCE
 import com.android.systemui.lifecycle.repeatWhenAttached
+import com.android.systemui.minmode.MinModeManager
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.plugins.FalsingManager
 import com.android.systemui.qs.tiles.dialog.InternetDialogManager
@@ -45,9 +51,12 @@ import com.android.systemui.statusbar.policy.FlashlightController
 import com.android.systemui.statusbar.policy.HotspotController
 import com.android.systemui.statusbar.policy.KeyguardStateController
 import com.android.systemui.util.RingerModeTracker
+import com.android.systemui.window.domain.interactor.WindowRootViewBlurInteractor
 import dagger.Lazy
 import java.util.Locale
+import java.util.Optional
 import javax.inject.Inject
+import javax.inject.Named
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DisposableHandle
@@ -63,6 +72,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -86,6 +96,10 @@ class LockScreenWidgetsController(
     private val ringerModeTracker: RingerModeTracker,
     private val audioManager: AudioManager,
     private val keyguardInteractor: KeyguardInteractor,
+    private val keyguardTransitionInteractor: KeyguardTransitionInteractor,
+    private val keyguardQuickAffordancesCombinedViewModel: KeyguardQuickAffordancesCombinedViewModel,
+    private val windowRootViewBlurInteractor: WindowRootViewBlurInteractor,
+    private val minModeManager: Optional<MinModeManager>,
     private val activityLauncherUtils: ActivityLauncherUtils,
     private val userManager: UserManager,
     private val userTracker: UserTracker,
@@ -114,6 +128,12 @@ class LockScreenWidgetsController(
         private val ringerModeTracker: RingerModeTracker,
         private val audioManager: AudioManager,
         private val keyguardInteractor: KeyguardInteractor,
+        private val keyguardTransitionInteractor: KeyguardTransitionInteractor,
+        @Named(LOCKSCREEN_INSTANCE)
+        private val keyguardQuickAffordancesCombinedViewModel:
+            KeyguardQuickAffordancesCombinedViewModel,
+        private val windowRootViewBlurInteractor: WindowRootViewBlurInteractor,
+        private val minModeManager: Optional<MinModeManager>,
         private val activityLauncherUtils: ActivityLauncherUtils,
         private val userManager: UserManager,
         private val userTracker: UserTracker,
@@ -140,6 +160,11 @@ class LockScreenWidgetsController(
                 ringerModeTracker = ringerModeTracker,
                 audioManager = audioManager,
                 keyguardInteractor = keyguardInteractor,
+                keyguardTransitionInteractor = keyguardTransitionInteractor,
+                keyguardQuickAffordancesCombinedViewModel =
+                    keyguardQuickAffordancesCombinedViewModel,
+                windowRootViewBlurInteractor = windowRootViewBlurInteractor,
+                minModeManager = minModeManager,
                 activityLauncherUtils = activityLauncherUtils,
                 userManager = userManager,
                 userTracker = userTracker,
@@ -158,6 +183,7 @@ class LockScreenWidgetsController(
         val size: Int = LockScreenWidgetsLayout.DEFAULT_SIZE,
         val style: Int = 0,
         val transparency: Int = 30,
+        val hideAod: Boolean = true,
         val secure: Boolean = true,
         val nowBarEnabled: Boolean = true,
         val nowBarAboveFingerprint: Boolean = false,
@@ -218,6 +244,7 @@ class LockScreenWidgetsController(
 
     private var settings = SettingsState()
     private var dozing = false
+    private var inMinMode = false
     private var torchEnabled = false
     private var wifiEnabled = false
     private var wifiSsid: String? = null
@@ -246,6 +273,22 @@ class LockScreenWidgetsController(
                     val settingsFlow =
                         observeSettings()
                             .shareIn(this, SharingStarted.WhileSubscribed(), replay = 1)
+                    val minModeForegroundFlow =
+                        if (minModeManager.isPresent) {
+                            minModeManager.get().isMinModeInForegroundFlow
+                        } else {
+                            flowOf(false)
+                        }
+                    val minModeFlow =
+                        combine(
+                                minModeForegroundFlow,
+                                keyguardInteractor.dozeTransitionModel.map {
+                                    it.to == DozeStateModel.DOZE_AOD_MINMODE
+                                },
+                            ) { foreground, dozeMinMode ->
+                                foreground || dozeMinMode
+                            }
+                            .distinctUntilChanged()
                     var previousLayoutKey: LayoutKey? = null
 
                     launch {
@@ -263,12 +306,50 @@ class LockScreenWidgetsController(
                     }
 
                     launch {
-                        keyguardInteractor.isDozing.collect { isDozing ->
-                            if (dozing != isDozing) {
+                        combine(keyguardInteractor.isDozing, minModeFlow) { isDozing, minMode ->
+                                isDozing to minMode
+                            }
+                            .distinctUntilChanged()
+                            .collect { (isDozing, minMode) ->
                                 dozing = isDozing
+                                inMinMode = minMode
                                 pushStateToView()
                             }
+                    }
+
+                    launch {
+                        combine(keyguardInteractor.dozeAmount, settingsFlow) { amount, cur ->
+                                if (cur.hideAod) (1f - amount).coerceIn(0f, 1f) else 1f
+                            }
+                            .distinctUntilChanged()
+                            .collect { fade -> view.setDozeFadeAlpha(fade) }
+                    }
+
+                    launch {
+                        keyguardQuickAffordancesCombinedViewModel.transitionAlpha.collect { alpha ->
+                            view.setTransitionAlpha(alpha)
                         }
+                    }
+
+                    launch {
+                        val transitionAllowsBlur =
+                            keyguardTransitionInteractor.startedKeyguardTransitionStep.map { step ->
+                                step.to != KeyguardState.GONE &&
+                                    step.to != KeyguardState.OCCLUDED &&
+                                    step.to != KeyguardState.DREAMING &&
+                                    step.to != KeyguardState.AOD &&
+                                    step.to != KeyguardState.DOZING
+                            }
+                        combine(
+                                windowRootViewBlurInteractor.isBlurCurrentlySupported,
+                                transitionAllowsBlur,
+                                keyguardInteractor.isDozing,
+                                minModeFlow,
+                            ) { supported, transitionAllows, isDozing, minMode ->
+                                supported && transitionAllows && !isDozing && !minMode
+                            }
+                            .distinctUntilChanged()
+                            .collect { active -> view.setBlurActive(active) }
                     }
 
                     launch {
@@ -425,6 +506,13 @@ class LockScreenWidgetsController(
                 30,
                 UserHandle.USER_CURRENT,
             )
+        val hideAod =
+            Settings.System.getIntForUser(
+                resolver,
+                LockScreenWidgetsLayout.KEY_HIDE_AOD,
+                1,
+                UserHandle.USER_CURRENT,
+            ) == 1
         val secure =
             Settings.System.getIntForUser(
                 resolver,
@@ -460,6 +548,7 @@ class LockScreenWidgetsController(
             size = size,
             style = style,
             transparency = transparency,
+            hideAod = hideAod,
             secure = secure,
             nowBarEnabled = nowBarEnabled,
             nowBarAboveFingerprint = nowBarAbove,
@@ -835,7 +924,7 @@ class LockScreenWidgetsController(
 
     private fun pushStateToView() {
         val view = boundView ?: return
-        view.updateState(settings, buildTileStates(), dozing)
+        view.updateState(settings, buildTileStates(), dozing, inMinMode)
     }
 
     private fun canHandleTap(longTap: Boolean): Boolean {
@@ -1034,6 +1123,7 @@ class LockScreenWidgetsController(
                 LockScreenWidgetsLayout.KEY_POSITION,
                 LockScreenWidgetsLayout.KEY_SIZE,
                 LockScreenWidgetsLayout.KEY_TINT,
+                LockScreenWidgetsLayout.KEY_HIDE_AOD,
                 LockScreenWidgetsLayout.KEY_SECURE,
                 NowBarSettings.KEY_ENABLED,
                 NowBarSettings.KEY_ABOVE_FINGERPRINT,

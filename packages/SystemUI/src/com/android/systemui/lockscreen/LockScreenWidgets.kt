@@ -49,9 +49,75 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(co
     private var lastSettings: LockScreenWidgetsController.SettingsState? = null
     private var lastStates: Map<String, WidgetTileState> = emptyMap()
     private var isDozing = false
+    private var isMinMode = false
+    private var rootAlpha = 1f
+    private var transitionAlpha = 1f
+    private var dozeFadeAlpha = 1f
     private var effectiveAlpha = 1f
+    private var blurActive = false
+    private var onBlurStateChangedListener: ((Boolean, Float) -> Unit)? = null
 
     fun isInteractiveAlpha(): Boolean = effectiveAlpha >= INTERACTIVE_ALPHA_THRESHOLD
+
+    fun isBlurActive(): Boolean = blurActive
+
+    fun getEffectiveAlpha(): Float = effectiveAlpha
+
+    fun setOnBlurStateChangedListener(listener: ((Boolean, Float) -> Unit)?) {
+        onBlurStateChangedListener = listener
+        listener?.invoke(blurActive, effectiveAlpha)
+    }
+
+    fun setRootAlpha(alpha: Float) {
+        val clamped = alpha.coerceIn(0f, 1f)
+        if (rootAlpha == clamped) return
+        rootAlpha = clamped
+        updateEffectiveAlpha()
+    }
+
+    fun setTransitionAlpha(alpha: Float) {
+        val clamped = alpha.coerceIn(0f, 1f)
+        if (transitionAlpha == clamped) return
+        transitionAlpha = clamped
+        updateEffectiveAlpha()
+    }
+
+    fun setDozeFadeAlpha(alpha: Float) {
+        val clamped = alpha.coerceIn(0f, 1f)
+        if (dozeFadeAlpha == clamped) return
+        dozeFadeAlpha = clamped
+        updateEffectiveAlpha()
+    }
+
+    fun setBlurActive(active: Boolean) {
+        if (blurActive == active) return
+        blurActive = active
+        onBlurStateChangedListener?.invoke(blurActive, effectiveAlpha)
+    }
+
+    private fun updateEffectiveAlpha() {
+        val showOnAod = isDozing && !isMinMode && lastSettings?.hideAod == false
+        val next =
+            if (showOnAod) {
+                rootAlpha.coerceIn(0f, 1f)
+            } else {
+                (rootAlpha * transitionAlpha * dozeFadeAlpha).coerceIn(0f, 1f)
+            }
+        effectiveAlpha = next
+        alpha = next
+        onBlurStateChangedListener?.invoke(blurActive, effectiveAlpha)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        rootAlpha = (parent as? View)?.alpha?.coerceIn(0f, 1f) ?: 1f
+        updateEffectiveAlpha()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        setBlurActive(false)
+    }
 
     fun setActionHandler(handler: WidgetTileActionHandler?) {
         actionHandler = handler
@@ -92,10 +158,13 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(co
         settings: LockScreenWidgetsController.SettingsState,
         states: Map<String, WidgetTileState>,
         dozing: Boolean,
+        minMode: Boolean = false,
     ) {
         lastSettings = settings
         lastStates = states
         isDozing = dozing
+        isMinMode = minMode
+        updateEffectiveAlpha()
         render()
     }
 
@@ -105,7 +174,7 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(co
 
     private fun render() {
         val settings = lastSettings
-        if (settings == null || !settings.enabled) {
+        if (settings == null || !settings.enabled || isMinMode || (isDozing && settings.hideAod)) {
             mainContainer?.visibility = View.GONE
             secondaryContainer?.visibility = View.GONE
             visibility = View.GONE

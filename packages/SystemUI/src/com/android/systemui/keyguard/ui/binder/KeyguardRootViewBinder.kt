@@ -60,6 +60,7 @@ import com.android.systemui.log.dagger.KeyguardBlueprintLog
 import com.android.systemui.plugins.FalsingManager
 import com.android.systemui.plugins.keyguard.ui.clocks.ClockViewIds
 import com.android.systemui.res.R
+import com.android.systemui.lockscreen.LockScreenWidgets
 import com.android.systemui.rr.nowbar.NowBarView
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.shade.domain.interactor.ShadeInteractor
@@ -200,6 +201,8 @@ object KeyguardRootViewBinder {
                             childViews[sliceViewId]?.alpha = alpha
                             childViews[weatherAreaId]?.alpha = alpha
                             (childViews[R.id.now_bar] as? NowBarView)?.setRootAlpha(alpha)
+                            (childViews[R.id.keyguard_widgets] as? LockScreenWidgets)
+                                ?.setRootAlpha(alpha)
                         }
                     }
 

@@ -110,6 +110,7 @@ constructor(
         constraintSet.apply {
             constrainWidth(R.id.keyguard_widgets, ConstraintSet.MATCH_CONSTRAINT)
             constrainHeight(R.id.keyguard_widgets, ConstraintSet.WRAP_CONTENT)
+            setVisibilityMode(R.id.keyguard_widgets, ConstraintSet.VISIBILITY_MODE_IGNORE)
             connect(
                 R.id.keyguard_widgets,
                 ConstraintSet.START,
