@@ -46,6 +46,7 @@ import com.android.systemui.util.RingerModeTracker
 import com.android.systemui.util.policy.PolicyRestriction
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.combine
@@ -399,6 +400,8 @@ internal class VolumeWidget(host: LockWidgetHost, private val audio: AudioManage
     private var level = 0
     private var top = 1
     private var muted = false
+    private var wanted = -1
+    private var writing: Job? = null
 
     override suspend fun load() {
         val (now, most, silent) =
@@ -456,11 +459,21 @@ internal class VolumeWidget(host: LockWidgetHost, private val audio: AudioManage
 
     override fun onLevel(level: Float, done: Boolean) {
         val next = (level * top).roundToInt()
-        if (next == this.level && !muted) return
+        val busy = writing?.isActive == true
+        if (next == this.level && !muted && !busy) return
         this.level = next
         muted = false
         changed()
-        host.background { audio.setStreamVolume(STREAM, next, 0) }
+        wanted = next
+        if (busy) return
+        writing =
+            host.launch {
+                while (wanted >= 0) {
+                    val value = wanted
+                    wanted = -1
+                    host.io { audio.setStreamVolume(STREAM, value, 0) }
+                }
+            }
     }
 
     override fun onLongClick(view: View): Boolean {
