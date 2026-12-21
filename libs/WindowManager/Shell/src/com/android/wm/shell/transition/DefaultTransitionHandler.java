@@ -1080,8 +1080,9 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
                             | TransitionInfo.FLAG_NO_ANIMATION | TransitionInfo.FLAG_BACK_GESTURE_ANIMATED)
                     && (!isTask || change.getTaskInfo().configuration.windowConfiguration
                             .getWindowingMode() == android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN)) {
-                final int style = RrAnimationStyle.style(mContext, RrAnimationStyle.WINDOW,
-                        UserHandle.USER_CURRENT);
+                // Both foreground and background changes use the overall transition direction.
+                final int style = RrAnimationStyle.style(mContext,
+                        RrAnimationStyle.windowKey(isOpeningType), UserHandle.USER_CURRENT);
                 if (style != RrAnimationStyle.DEFAULT) {
                     final int speed = RrAnimationStyle.speed(mContext,
                             RrAnimationStyle.WINDOW_SPEED, UserHandle.USER_CURRENT);

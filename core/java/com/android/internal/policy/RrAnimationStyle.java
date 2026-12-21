@@ -29,6 +29,7 @@ import android.view.animation.TranslateAnimation;
 /** Shared, bounded RR animation settings and effects. @hide */
 public final class RrAnimationStyle {
     public static final String WINDOW = "rr_animation_window";
+    public static final String WINDOW_EXIT = "rr_animation_window_exit";
     public static final String WINDOW_SPEED = "rr_animation_window_speed";
     public static final String TOAST_IN = "rr_animation_toast_in";
     public static final String TOAST_OUT = "rr_animation_toast_out";
@@ -63,14 +64,26 @@ public final class RrAnimationStyle {
 
     private RrAnimationStyle() {}
 
+    /** Select the setting for the foreground transition direction. */
+    public static String windowKey(boolean opening) {
+        return opening ? WINDOW : WINDOW_EXIT;
+    }
+
     public static int style(Context context, String key, int userId) {
-        int value = read(context, key, DEFAULT, userId);
+        final boolean windowExit = WINDOW_EXIT.equals(key);
+        int value = read(context, key, windowExit ? Integer.MIN_VALUE : DEFAULT, userId);
+        // Until the user saves an independent exit style, retain the legacy shared style.
+        // An explicit Default (0) is a valid selection and never falls back.
+        if (windowExit && value == Integer.MIN_VALUE) {
+            value = read(context, WINDOW, DEFAULT, userId);
+        }
         return validatedStyle(key, value);
     }
 
     static int validatedStyle(String key, int value) {
         if (isSurfaceStyle(value)) {
-            return WINDOW.equals(key) || TOAST_IN.equals(key) || TOAST_OUT.equals(key)
+            return WINDOW.equals(key) || WINDOW_EXIT.equals(key)
+                    || TOAST_IN.equals(key) || TOAST_OUT.equals(key)
                     || POWER_IN.equals(key) || POWER_OUT.equals(key) ? value : DEFAULT;
         }
         if (value < DEFAULT || value > BOUNCE) return DEFAULT;

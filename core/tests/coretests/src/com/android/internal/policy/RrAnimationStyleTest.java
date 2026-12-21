@@ -18,6 +18,12 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class RrAnimationStyleTest {
     @Test
+    public void windowDirectionUsesIndependentKeys() {
+        assertEquals("rr_animation_window", RrAnimationStyle.windowKey(true));
+        assertEquals("rr_animation_window_exit", RrAnimationStyle.windowKey(false));
+    }
+
+    @Test
     public void durationIsBounded() {
         assertEquals(600L, RrAnimationStyle.duration(300, 0));
         assertEquals(300L, RrAnimationStyle.duration(300, 100));
@@ -28,7 +34,8 @@ public class RrAnimationStyleTest {
 
     @Test
     public void surfaceEffectsAreAvailableInBothDirectionsButNotForPowerButtons() {
-        String[] keys = {RrAnimationStyle.WINDOW, RrAnimationStyle.TOAST_IN,
+        String[] keys = {RrAnimationStyle.WINDOW, RrAnimationStyle.WINDOW_EXIT,
+                RrAnimationStyle.TOAST_IN,
                 RrAnimationStyle.TOAST_OUT, RrAnimationStyle.POWER_IN, RrAnimationStyle.POWER_OUT};
         for (int style = RrAnimationStyle.PIXEL_DISSOLVE;
                 style <= RrAnimationStyle.TIME_ECHO; style++) {

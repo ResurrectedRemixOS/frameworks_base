@@ -556,7 +556,7 @@ class WindowStateAnimator {
                             && mAttrType <= LayoutParams.LAST_SUB_WINDOW
                             && (mWin.mAttrs.windowAnimations >>> 24) == 0x01) {
                         final int style = RrAnimationStyle.style(mContext,
-                                RrAnimationStyle.WINDOW, mWin.mShowUserId);
+                                RrAnimationStyle.windowKey(isEntrance), mWin.mShowUserId);
                         if (style != RrAnimationStyle.DEFAULT) {
                             a = RrAnimationStyle.windowAnimation(style, isEntrance,
                                     RrAnimationStyle.speed(mContext,
