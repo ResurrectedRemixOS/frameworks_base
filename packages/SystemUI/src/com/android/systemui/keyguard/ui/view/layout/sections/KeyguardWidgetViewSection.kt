@@ -58,10 +58,10 @@ constructor(
         val existing = constraintLayout.findViewById<View?>(R.id.keyguard_widgets)
         if (existing is LockScreenWidgets) {
             widgetView = existing
-            keyguardClockViewModel.burnInLayer?.apply {
-                addView(existing)
-                updatePostLayout(constraintLayout)
+            existing.setOnBurnInVisibilityChangedListener { visible ->
+                syncBurnInLayer(constraintLayout, existing, visible)
             }
+            syncBurnInLayer(constraintLayout, existing)
             return
         }
         val view =
@@ -71,11 +71,11 @@ constructor(
                     as LockScreenWidgets)
                     .apply { id = R.id.keyguard_widgets }
         widgetView = view
-        constraintLayout.addView(view)
-        keyguardClockViewModel.burnInLayer?.apply {
-            addView(view)
-            updatePostLayout(constraintLayout)
+        view.setOnBurnInVisibilityChangedListener { visible ->
+            syncBurnInLayer(constraintLayout, view, visible)
         }
+        constraintLayout.addView(view)
+        syncBurnInLayer(constraintLayout, view)
     }
 
     override fun bindData(constraintLayout: ConstraintLayout) {
@@ -96,6 +96,10 @@ constructor(
                     controller = it
                 }
         bindHandle = ctrl.bind(view)
+        view.setOnBurnInVisibilityChangedListener { visible ->
+            syncBurnInLayer(constraintLayout, view, visible)
+        }
+        syncBurnInLayer(constraintLayout, view)
     }
 
     override fun applyConstraints(constraintSet: ConstraintSet) {
@@ -220,14 +224,31 @@ constructor(
         bindHandle?.dispose()
         bindHandle = null
         widgetView?.let { view ->
-            keyguardClockViewModel.burnInLayer?.apply {
-                removeView(view)
-                updatePostLayout(constraintLayout)
-            }
+            view.setOnBurnInVisibilityChangedListener(null)
+            syncBurnInLayer(constraintLayout, view, false)
             constraintLayout.removeView(view)
         }
         widgetView = null
         controller = null
+    }
+
+    private fun syncBurnInLayer(
+        constraintLayout: ConstraintLayout,
+        view: LockScreenWidgets,
+        visible: Boolean = view.visibility == View.VISIBLE && view.isAttachedToWindow,
+    ) {
+        val layer =
+            keyguardClockViewModel.burnInLayer
+                ?: constraintLayout.findViewById(R.id.burn_in_layer)
+                ?: return
+        if (visible) {
+            layer.addView(view)
+        } else {
+            layer.removeView(view)
+            view.translationX = 0f
+            view.translationY = 0f
+        }
+        layer.updatePostLayout(constraintLayout)
     }
 
     private fun isUdfpsPlaced(): Boolean {

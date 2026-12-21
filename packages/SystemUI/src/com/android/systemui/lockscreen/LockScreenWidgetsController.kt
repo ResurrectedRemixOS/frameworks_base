@@ -264,6 +264,7 @@ class LockScreenWidgetsController(
                 layout = layout,
                 position = position,
                 size = size,
+                hideAod = hideAod,
                 nowBarEnabled = nowBarEnabled,
                 nowBarMusicEnabled = nowBarMusicEnabled,
                 nowBarAboveFingerprint = nowBarAboveFingerprint,
@@ -277,6 +278,7 @@ class LockScreenWidgetsController(
         val layout: Int,
         val position: Int,
         val size: Int,
+        val hideAod: Boolean,
         val nowBarEnabled: Boolean,
         val nowBarMusicEnabled: Boolean,
         val nowBarAboveFingerprint: Boolean,
@@ -388,10 +390,15 @@ class LockScreenWidgetsController(
 
                     launch {
                         combine(keyguardInteractor.dozeAmount, settingsFlow) { amount, cur ->
-                                if (cur.hideAod) (1f - amount).coerceIn(0f, 1f) else 1f
+                                val clamped = amount.coerceIn(0f, 1f)
+                                val fade = if (cur.hideAod) (1f - clamped).coerceIn(0f, 1f) else 1f
+                                clamped to fade
                             }
                             .distinctUntilChanged()
-                            .collect { fade -> view.setDozeFadeAlpha(fade) }
+                            .collect { (amount, fade) ->
+                                view.setDozeAmount(amount)
+                                view.setDozeFadeAlpha(fade)
+                            }
                     }
 
                     launch {
