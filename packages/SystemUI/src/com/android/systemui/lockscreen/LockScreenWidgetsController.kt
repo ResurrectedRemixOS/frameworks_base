@@ -35,6 +35,7 @@ import com.android.systemui.lifecycle.repeatWhenAttached
 import com.android.systemui.minmode.MinModeManager
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.plugins.FalsingManager
+import com.android.systemui.qs.shared.QSSettingsPackageRepository
 import com.android.systemui.qs.tiles.dialog.InternetDialogManager
 import com.android.systemui.res.R
 import com.android.systemui.rr.nowbar.NowBarSettings
@@ -50,6 +51,8 @@ import com.android.systemui.statusbar.policy.DataSaverController
 import com.android.systemui.statusbar.policy.FlashlightController
 import com.android.systemui.statusbar.policy.HotspotController
 import com.android.systemui.statusbar.policy.KeyguardStateController
+import com.android.systemui.statusbar.policy.domain.interactor.ZenModeInteractor
+import com.android.systemui.statusbar.policy.ui.dialog.ModesDialogDelegate
 import com.android.systemui.util.RingerModeTracker
 import com.android.systemui.window.domain.interactor.WindowRootViewBlurInteractor
 import dagger.Lazy
@@ -95,6 +98,9 @@ class LockScreenWidgetsController(
     private val mobileConnectionsRepository: MobileConnectionsRepository,
     private val ringerModeTracker: RingerModeTracker,
     private val audioManager: AudioManager,
+    private val zenModeInteractor: ZenModeInteractor,
+    private val modesDialogDelegate: Lazy<ModesDialogDelegate>,
+    private val settingsPackageRepository: QSSettingsPackageRepository,
     private val keyguardInteractor: KeyguardInteractor,
     private val keyguardTransitionInteractor: KeyguardTransitionInteractor,
     private val keyguardQuickAffordancesCombinedViewModel: KeyguardQuickAffordancesCombinedViewModel,
@@ -127,6 +133,9 @@ class LockScreenWidgetsController(
         private val mobileConnectionsRepository: MobileConnectionsRepository,
         private val ringerModeTracker: RingerModeTracker,
         private val audioManager: AudioManager,
+        private val zenModeInteractor: ZenModeInteractor,
+        private val modesDialogDelegate: Lazy<ModesDialogDelegate>,
+        private val settingsPackageRepository: QSSettingsPackageRepository,
         private val keyguardInteractor: KeyguardInteractor,
         private val keyguardTransitionInteractor: KeyguardTransitionInteractor,
         @Named(LOCKSCREEN_INSTANCE)
@@ -159,6 +168,9 @@ class LockScreenWidgetsController(
                 mobileConnectionsRepository = mobileConnectionsRepository,
                 ringerModeTracker = ringerModeTracker,
                 audioManager = audioManager,
+                zenModeInteractor = zenModeInteractor,
+                modesDialogDelegate = modesDialogDelegate,
+                settingsPackageRepository = settingsPackageRepository,
                 keyguardInteractor = keyguardInteractor,
                 keyguardTransitionInteractor = keyguardTransitionInteractor,
                 keyguardQuickAffordancesCombinedViewModel =
@@ -256,6 +268,7 @@ class LockScreenWidgetsController(
     private var ringerMode = AudioManager.RINGER_MODE_NORMAL
     private var hotspotEnabled = false
     private var dataSaverEnabled = false
+    private var dndActive = false
     private var weatherSnapshot: WeatherSnapshot? = null
     private var btClickJob: Job? = null
 
@@ -391,6 +404,9 @@ class LockScreenWidgetsController(
                                     }
                                     if ("hotspot" in spec.activeTypes) {
                                         launch { observeHotspot() }
+                                    }
+                                    if ("dnd" in spec.activeTypes) {
+                                        launch { observeDnd() }
                                     }
                                     if ("weather" in spec.activeTypes) {
                                         launch { observeWeather() }
@@ -725,6 +741,16 @@ class LockScreenWidgetsController(
         }
     }
 
+    private suspend fun observeDnd() {
+        zenModeInteractor.dndMode
+            .map { it?.isActive == true }
+            .distinctUntilChanged()
+            .collect { active ->
+                dndActive = active
+                pushStateToView()
+            }
+    }
+
     private suspend fun observeWeather() = coroutineScope {
         val client = OmniJawsClient.get()
         val refreshWeather: () -> Unit = {
@@ -876,6 +902,20 @@ class LockScreenWidgetsController(
                 longClickable = true,
             )
 
+        val dndLabel = context.getString(R.string.quick_settings_dnd_label)
+        map["dnd"] =
+            WidgetTileState(
+                type = "dnd",
+                active = dndActive,
+                iconRes =
+                    if (dndActive) R.drawable.qs_dnd_icon_on else R.drawable.qs_dnd_icon_off,
+                label = dndLabel,
+                stateText =
+                    if (dndActive) context.getString(R.string.switch_bar_on)
+                    else context.getString(R.string.switch_bar_off),
+                longClickable = true,
+            )
+
         val weather = weatherSnapshot
         map["weather"] =
             WidgetTileState(
@@ -1007,6 +1047,39 @@ class LockScreenWidgetsController(
         }
     }
 
+    private fun toggleDnd(slotIndex: Int) {
+        val dnd = zenModeInteractor.dndMode.value ?: return
+        val scope = activeScope ?: return
+        scope.launch {
+            if (!dnd.isActive) {
+                if (zenModeInteractor.shouldAskForZenDuration(dnd)) {
+                    withContext(mainDispatcher) {
+                        modesDialogDelegate.get().makeDndDurationDialog().show()
+                    }
+                } else {
+                    withContext(bgDispatcher) { zenModeInteractor.activateMode(dnd) }
+                    boundView?.notifyTileToggled(slotIndex, "dnd", true)
+                }
+            } else {
+                withContext(bgDispatcher) { zenModeInteractor.deactivateMode(dnd) }
+                boundView?.notifyTileToggled(slotIndex, "dnd", false)
+            }
+        }
+    }
+
+    private fun openDndSettings() {
+        val dnd = zenModeInteractor.dndMode.value
+        val intent =
+            if (dnd != null) {
+                Intent(Settings.ACTION_AUTOMATIC_ZEN_RULE_SETTINGS)
+                    .putExtra(Settings.EXTRA_AUTOMATIC_ZEN_RULE_ID, dnd.id)
+                    .setPackage(settingsPackageRepository.getSettingsPackageName())
+            } else {
+                Intent(Settings.ACTION_ZEN_MODE_SETTINGS)
+            }
+        activityStarter.postStartActivityDismissingKeyguard(intent, 0)
+    }
+
     override fun onTileClick(slotIndex: Int, type: String, view: View) {
         if (!canHandleTap(longTap = false)) return
         when (type) {
@@ -1069,6 +1142,7 @@ class LockScreenWidgetsController(
             }
             "hotspot" ->
                 runConnectivityAction(slotIndex, type) { toggleHotspot(slotIndex) }
+            "dnd" -> toggleDnd(slotIndex)
             "timer" -> activityLauncherUtils.launchTimer()
             "calculator" -> activityLauncherUtils.launchCalculator()
             "weather" -> activityLauncherUtils.launchWeatherApp()
@@ -1099,6 +1173,10 @@ class LockScreenWidgetsController(
                         bluetoothDetailsContentViewModel.get().showDialog(Expandable.fromView(view))
                     }
                 }
+                true
+            }
+            "dnd" -> {
+                openDndSettings()
                 true
             }
             else -> true
