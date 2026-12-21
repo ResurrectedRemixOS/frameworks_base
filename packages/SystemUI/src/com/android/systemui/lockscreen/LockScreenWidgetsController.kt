@@ -4,8 +4,10 @@
  */
 package com.android.systemui.lockscreen
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.database.ContentObserver
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
@@ -16,6 +18,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserHandle
 import android.os.UserManager
@@ -29,6 +32,7 @@ import androidx.lifecycle.Observer
 import androidx.lifecycle.repeatOnLifecycle
 import com.android.internal.jank.InteractionJankMonitor
 import com.android.internal.util.android.OmniJawsClient
+import com.android.internal.util.catalyxx.GlassSettings
 import com.android.settingslib.satellite.SatelliteDialogUtils.TYPE_IS_BLUETOOTH
 import com.android.settingslib.satellite.SatelliteDialogUtils.mayStartSatelliteWarningDialog
 import com.android.systemui.animation.DialogCuj
@@ -37,6 +41,8 @@ import com.android.systemui.bluetooth.ui.viewModel.BluetoothDetailsContentViewMo
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.dagger.qualifiers.Main
+import com.android.systemui.glass.data.repository.GlassRepository
+import com.android.systemui.glass.data.repository.GlassRim
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
 import com.android.systemui.keyguard.domain.interactor.KeyguardTransitionInteractor
 import com.android.systemui.keyguard.shared.model.DozeStateModel
@@ -119,6 +125,7 @@ class LockScreenWidgetsController(
     private val keyguardTransitionInteractor: KeyguardTransitionInteractor,
     private val keyguardQuickAffordancesCombinedViewModel: KeyguardQuickAffordancesCombinedViewModel,
     private val windowRootViewBlurInteractor: WindowRootViewBlurInteractor,
+    private val glassRepository: GlassRepository,
     private val minModeManager: Optional<MinModeManager>,
     private val activityLauncherUtils: ActivityLauncherUtils,
     private val userManager: UserManager,
@@ -157,6 +164,7 @@ class LockScreenWidgetsController(
         private val keyguardQuickAffordancesCombinedViewModel:
             KeyguardQuickAffordancesCombinedViewModel,
         private val windowRootViewBlurInteractor: WindowRootViewBlurInteractor,
+        private val glassRepository: GlassRepository,
         private val minModeManager: Optional<MinModeManager>,
         private val activityLauncherUtils: ActivityLauncherUtils,
         private val userManager: UserManager,
@@ -192,6 +200,7 @@ class LockScreenWidgetsController(
                 keyguardQuickAffordancesCombinedViewModel =
                     keyguardQuickAffordancesCombinedViewModel,
                 windowRootViewBlurInteractor = windowRootViewBlurInteractor,
+                glassRepository = glassRepository,
                 minModeManager = minModeManager,
                 activityLauncherUtils = activityLauncherUtils,
                 userManager = userManager,
@@ -211,8 +220,9 @@ class LockScreenWidgetsController(
         val position: Int = LockScreenWidgetsLayout.DEFAULT_POSITION,
         val tint: Int = LockScreenWidgetsLayout.DEFAULT_TINT,
         val size: Int = LockScreenWidgetsLayout.DEFAULT_SIZE,
-        val style: Int = 0,
         val transparency: Int = LockScreenWidgetsLayout.DEFAULT_TRANSPARENCY,
+        val glassMaterial: Int = GlassSettings.DEFAULT_MATERIAL,
+        val solidInBatterySaver: Boolean = true,
         val hideAod: Boolean = true,
         val secure: Boolean = true,
         val nowBarEnabled: Boolean = true,
@@ -284,6 +294,11 @@ class LockScreenWidgetsController(
     private var onLayoutChangedListener: (() -> Unit)? = null
 
     private var settings = SettingsState()
+    private var glassPlaceOn = false
+    private var glassBlurScale = 1f
+    private var glassRim: GlassRim? = null
+    private var powerSaveMode =
+        context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
     private var dozing = false
     private var inMinMode = false
     private var torchEnabled = false
@@ -379,6 +394,23 @@ class LockScreenWidgetsController(
                     }
 
                     launch {
+                        combine(
+                                glassRepository.isOn(GlassSettings.PLACE_LOCKSCREEN),
+                                glassRepository.blurScale(GlassSettings.PLACE_LOCKSCREEN),
+                                glassRepository.rim(GlassSettings.PLACE_LOCKSCREEN),
+                            ) { isOn, scale, rim ->
+                                Triple(isOn, scale, rim)
+                            }
+                            .distinctUntilChanged()
+                            .collect { (isOn, scale, rim) ->
+                                glassPlaceOn = isOn
+                                glassBlurScale = scale
+                                glassRim = rim
+                                pushStateToView()
+                            }
+                    }
+
+                    launch {
                         val transitionAllowsBlur =
                             keyguardTransitionInteractor.startedKeyguardTransitionStep.map { step ->
                                 step.to != KeyguardState.GONE &&
@@ -389,11 +421,12 @@ class LockScreenWidgetsController(
                             }
                         combine(
                                 windowRootViewBlurInteractor.isBlurCurrentlySupported,
+                                glassRepository.isOn(GlassSettings.PLACE_LOCKSCREEN),
                                 transitionAllowsBlur,
                                 keyguardInteractor.isDozing,
                                 minModeFlow,
-                            ) { supported, transitionAllows, isDozing, minMode ->
-                                supported && transitionAllows && !isDozing && !minMode
+                            ) { supported, placeOn, transitionAllows, isDozing, minMode ->
+                                supported && placeOn && transitionAllows && !isDozing && !minMode
                             }
                             .distinctUntilChanged()
                             .collect { active -> view.setBlurActive(active) }
@@ -421,6 +454,7 @@ class LockScreenWidgetsController(
                                 if (!spec.listening) return@collectLatest
                                 coroutineScope {
                                     launch { observeConfiguration() }
+                                    launch { observePowerSaveMode() }
                                     if ("torch" in spec.activeTypes) {
                                         launch { observeTorch() }
                                     }
@@ -545,13 +579,6 @@ class LockScreenWidgetsController(
                 LockScreenWidgetsLayout.DEFAULT_SIZE,
                 UserHandle.USER_CURRENT,
             )
-        val style =
-            Settings.System.getIntForUser(
-                resolver,
-                KEY_STYLE,
-                0,
-                UserHandle.USER_CURRENT,
-            )
         val transparency =
             Settings.System.getIntForUser(
                 resolver,
@@ -559,6 +586,20 @@ class LockScreenWidgetsController(
                 LockScreenWidgetsLayout.DEFAULT_TRANSPARENCY,
                 UserHandle.USER_CURRENT,
             )
+        val glassMaterial =
+            Settings.System.getIntForUser(
+                resolver,
+                GlassSettings.MATERIAL,
+                GlassSettings.DEFAULT_MATERIAL,
+                UserHandle.USER_CURRENT,
+            )
+        val solidInBatterySaver =
+            Settings.System.getIntForUser(
+                resolver,
+                GlassSettings.SOLID_IN_BATTERY_SAVER,
+                1,
+                UserHandle.USER_CURRENT,
+            ) == 1
         val hideAod =
             Settings.System.getIntForUser(
                 resolver,
@@ -612,8 +653,9 @@ class LockScreenWidgetsController(
             position = position,
             tint = tint,
             size = size,
-            style = style,
             transparency = transparency,
+            glassMaterial = glassMaterial,
+            solidInBatterySaver = solidInBatterySaver,
             hideAod = hideAod,
             secure = secure,
             nowBarEnabled = nowBarEnabled,
@@ -638,6 +680,34 @@ class LockScreenWidgetsController(
             awaitCancellation()
         } finally {
             configurationController.removeCallback(listener)
+        }
+    }
+
+    private suspend fun observePowerSaveMode() {
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    val next = powerManager?.isPowerSaveMode == true
+                    if (powerSaveMode != next) {
+                        powerSaveMode = next
+                        pushStateToView()
+                    }
+                }
+            }
+        context.registerReceiver(
+            receiver,
+            IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+        )
+        try {
+            val current = powerManager?.isPowerSaveMode == true
+            if (powerSaveMode != current) {
+                powerSaveMode = current
+                pushStateToView()
+            }
+            awaitCancellation()
+        } finally {
+            context.unregisterReceiver(receiver)
         }
     }
 
@@ -966,15 +1036,19 @@ class LockScreenWidgetsController(
     }
 
     private fun buildTileStates(): Map<String, WidgetTileState> {
-        val map = HashMap<String, WidgetTileState>(12)
+        val map = HashMap<String, WidgetTileState>(13)
+        val onText = context.getString(R.string.switch_bar_on)
+        val offText = context.getString(R.string.switch_bar_off)
+
         val wifiLabel = context.getString(R.string.quick_settings_wifi_label)
         map["wifi"] =
             WidgetTileState(
                 type = "wifi",
                 active = wifiEnabled,
                 iconRes = if (wifiEnabled) R.drawable.ic_wifi_24 else R.drawable.ic_wifi_off_24,
+                iconKey = if (wifiEnabled) "wifi" else "wifi_off",
                 label = wifiLabel,
-                stateText = if (wifiEnabled) (wifiSsid ?: wifiLabel) else wifiLabel,
+                stateText = if (wifiEnabled) (wifiSsid ?: onText) else offText,
                 longClickable = true,
             )
 
@@ -986,10 +1060,14 @@ class LockScreenWidgetsController(
                 iconRes =
                     if (mobileDataEnabled) R.drawable.ic_signal_cellular_alt_24
                     else R.drawable.ic_mobiledata_off_24,
+                iconKey = if (mobileDataEnabled) "data" else "data_off",
                 label = dataLabel,
                 stateText =
-                    if (mobileDataEnabled && !mobileNetworkName.isNullOrEmpty()) mobileNetworkName!!
-                    else dataLabel,
+                    if (mobileDataEnabled) {
+                        mobileNetworkName?.takeIf { it.isNotEmpty() } ?: onText
+                    } else {
+                        offText
+                    },
                 longClickable = true,
             )
 
@@ -1001,9 +1079,14 @@ class LockScreenWidgetsController(
                 iconRes =
                     if (btEnabled) R.drawable.qs_bluetooth_icon_on
                     else R.drawable.qs_bluetooth_icon_off,
+                iconKey = if (btEnabled) "bt" else "bt_off",
                 label = btLabel,
                 stateText =
-                    if (btEnabled && !btDeviceName.isNullOrEmpty()) btDeviceName!! else btLabel,
+                    if (btEnabled) {
+                        btDeviceName?.takeIf { it.isNotEmpty() } ?: onText
+                    } else {
+                        offText
+                    },
                 longClickable = true,
             )
 
@@ -1013,10 +1096,9 @@ class LockScreenWidgetsController(
                 active = torchEnabled,
                 iconRes =
                     if (torchEnabled) R.drawable.ic_flashlight_on else R.drawable.ic_flashlight_off,
+                iconKey = "torch",
                 label = context.getString(R.string.quick_settings_flashlight_label),
-                stateText =
-                    if (torchEnabled) context.getString(R.string.torch_active)
-                    else context.getString(R.string.quick_settings_flashlight_label),
+                stateText = if (torchEnabled) onText else offText,
             )
 
         val ringerLabel = context.getString(R.string.quick_settings_ringer_label)
@@ -1026,6 +1108,12 @@ class LockScreenWidgetsController(
                 AudioManager.RINGER_MODE_VIBRATE -> R.drawable.ic_volume_ringer_vibrate
                 AudioManager.RINGER_MODE_SILENT -> R.drawable.ic_volume_ringer_mute
                 else -> R.drawable.ic_volume_ringer
+            }
+        val ringerIconKey =
+            when (ringerMode) {
+                AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+                AudioManager.RINGER_MODE_SILENT -> "belloff"
+                else -> "bell"
             }
         val ringerState =
             when (ringerMode) {
@@ -1038,11 +1126,12 @@ class LockScreenWidgetsController(
                 type = "ringer",
                 active = ringerActive,
                 iconRes = ringerIcon,
+                iconKey = ringerIconKey,
                 label = ringerLabel,
                 stateText = ringerState,
             )
 
-        val hotspotLabel = context.getString(R.string.accessibility_status_bar_hotspot)
+        val hotspotLabel = context.getString(R.string.quick_settings_hotspot_label)
         map["hotspot"] =
             WidgetTileState(
                 type = "hotspot",
@@ -1050,8 +1139,9 @@ class LockScreenWidgetsController(
                 iconRes =
                     if (hotspotEnabled) R.drawable.qs_hotspot_icon_on
                     else R.drawable.qs_hotspot_icon_off,
+                iconKey = "hotspot",
                 label = hotspotLabel,
-                stateText = hotspotLabel,
+                stateText = if (hotspotEnabled) onText else offText,
                 longClickable = true,
             )
 
@@ -1062,10 +1152,9 @@ class LockScreenWidgetsController(
                 active = dndActive,
                 iconRes =
                     if (dndActive) R.drawable.qs_dnd_icon_on else R.drawable.qs_dnd_icon_off,
+                iconKey = "dnd",
                 label = dndLabel,
-                stateText =
-                    if (dndActive) context.getString(R.string.switch_bar_on)
-                    else context.getString(R.string.switch_bar_off),
+                stateText = if (dndActive) onText else offText,
                 longClickable = true,
             )
 
@@ -1081,6 +1170,7 @@ class LockScreenWidgetsController(
                     active = mediaPlaying,
                     iconRes =
                         if (mediaPlaying) R.drawable.ic_media_pause else R.drawable.ic_media_play,
+                    iconKey = if (mediaPlaying) "pause" else "play",
                     label = mediaTitle ?: defaultMediaLabel,
                     stateText = mediaArtist.orEmpty(),
                     longClickable = true,
@@ -1094,7 +1184,8 @@ class LockScreenWidgetsController(
                 active = false,
                 iconRes = R.drawable.ic_weather,
                 iconDrawable = weather?.icon,
-                label = weather?.text ?: context.getString(R.string.weather_data_unavailable),
+                iconKey = "weather",
+                label = context.getString(R.string.lockscreen_widgets_weather_label),
                 stateText = weather?.text ?: context.getString(R.string.weather_data_unavailable),
             )
 
@@ -1103,6 +1194,7 @@ class LockScreenWidgetsController(
                 type = "timer",
                 active = false,
                 iconRes = R.drawable.ic_alarm,
+                iconKey = "timer",
                 label = context.getString(R.string.clock_timer),
             )
 
@@ -1111,6 +1203,7 @@ class LockScreenWidgetsController(
                 type = "calculator",
                 active = false,
                 iconRes = R.drawable.ic_calculator,
+                iconKey = "calculator",
                 label = context.getString(R.string.calculator),
             )
 
@@ -1119,6 +1212,7 @@ class LockScreenWidgetsController(
                 type = "wallet",
                 active = false,
                 iconRes = R.drawable.ic_wallet_lockscreen,
+                iconKey = "wallet",
                 label = context.getString(R.string.wallet_title),
             )
 
@@ -1127,6 +1221,7 @@ class LockScreenWidgetsController(
                 type = "qrscanner",
                 active = false,
                 iconRes = R.drawable.ic_qr_code_scanner,
+                iconKey = "qrscanner",
                 label = context.getString(R.string.qr_code_scanner_title),
             )
 
@@ -1135,7 +1230,16 @@ class LockScreenWidgetsController(
 
     private fun pushStateToView() {
         val view = boundView ?: return
-        view.updateState(settings, buildTileStates(), dozing, inMinMode)
+        val glass =
+            GlassRenderState(
+                material = settings.glassMaterial,
+                placeOn = glassPlaceOn,
+                blurScale = glassBlurScale,
+                rim = glassRim,
+                powerSaveMode = powerSaveMode,
+                solidInBatterySaver = settings.solidInBatterySaver,
+            )
+        view.updateState(settings, buildTileStates(), glass, dozing, inMinMode)
     }
 
     private fun canHandleTap(longTap: Boolean): Boolean {
@@ -1411,14 +1515,11 @@ class LockScreenWidgetsController(
     }
 
     companion object {
-        private const val KEY_STYLE = "lockscreen_widgets_style"
-
         private val OBSERVED_KEYS =
             arrayOf(
                 LockScreenWidgetsLayout.KEY_ENABLED,
                 LockScreenWidgetsLayout.KEY_MAIN,
                 LockScreenWidgetsLayout.KEY_EXTRAS,
-                KEY_STYLE,
                 LockScreenWidgetsLayout.KEY_TRANSPARENCY,
                 LockScreenWidgetsLayout.KEY_LAYOUT,
                 LockScreenWidgetsLayout.KEY_POSITION,
@@ -1426,6 +1527,8 @@ class LockScreenWidgetsController(
                 LockScreenWidgetsLayout.KEY_TINT,
                 LockScreenWidgetsLayout.KEY_HIDE_AOD,
                 LockScreenWidgetsLayout.KEY_SECURE,
+                GlassSettings.MATERIAL,
+                GlassSettings.SOLID_IN_BATTERY_SAVER,
                 NowBarSettings.KEY_ENABLED,
                 NowBarSettings.KEY_MUSIC,
                 NowBarSettings.KEY_ABOVE_FINGERPRINT,

@@ -1176,6 +1176,11 @@ filegroup {
 }
 
 filegroup {
+    name: "RRLockWidgetsViews-srcs",
+    srcs: ["src/com/android/systemui/rr/lockwidgets/render/*.kt"],
+}
+
+filegroup {
     name: "RRQsMotion-srcs",
     srcs: ["src/com/android/systemui/rr/qsmotion/*.kt"],
 }

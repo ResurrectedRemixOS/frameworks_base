@@ -7,9 +7,8 @@ package com.android.systemui.lockscreen
 import android.content.Context
 import android.os.UserHandle
 import android.provider.Settings
+import com.android.systemui.rr.lockwidgets.render.LockWidgetsGeometry
 import com.android.systemui.rr.nowbar.NowBarSettings
-import kotlin.math.ceil
-import kotlin.math.min
 
 object LockScreenWidgetsLayout {
 
@@ -27,31 +26,28 @@ object LockScreenWidgetsLayout {
 
     const val DEFAULT_MAIN = "wifi,bt"
     const val DEFAULT_EXTRAS = "torch,data,ringer,hotspot"
-    const val DEFAULT_LAYOUT = 2
-    const val DEFAULT_POSITION = 0
-    const val DEFAULT_TINT = 0
+    const val DEFAULT_LAYOUT = LockWidgetsGeometry.LAYOUT_PILLS_CIRCLES
+    const val DEFAULT_POSITION = LockWidgetsGeometry.POSITION_UNDER_CLOCK
+    const val DEFAULT_TINT = LockWidgetsGeometry.TINT_MONET
     const val DEFAULT_TRANSPARENCY = 60
-    const val DEFAULT_SIZE = 1
+    const val DEFAULT_SIZE = LockWidgetsGeometry.SIZE_M
 
-    const val LAYOUT_CIRCLES = 0
-    const val LAYOUT_PILLS = 1
-    const val LAYOUT_PILLS_CIRCLES = 2
-    const val LAYOUT_GRID = 3
+    const val LAYOUT_CIRCLES = LockWidgetsGeometry.LAYOUT_CIRCLES
+    const val LAYOUT_PILLS = LockWidgetsGeometry.LAYOUT_PILLS
+    const val LAYOUT_PILLS_CIRCLES = LockWidgetsGeometry.LAYOUT_PILLS_CIRCLES
+    const val LAYOUT_GRID = LockWidgetsGeometry.LAYOUT_GRID
 
-    const val POSITION_UNDER_CLOCK = 0
-    const val POSITION_ABOVE_FINGERPRINT = 1
+    const val POSITION_UNDER_CLOCK = LockWidgetsGeometry.POSITION_UNDER_CLOCK
+    const val POSITION_ABOVE_FINGERPRINT = LockWidgetsGeometry.POSITION_ABOVE_FINGERPRINT
 
-    const val ROW_INSET_DP = 28f
-    const val ROW_CLOCK_GAP_DP = 12f
-    const val ROW_SENSOR_GAP_DP = 16f
-    const val ROW_NOWBAR_GAP_DP = 12f
-    const val ROW_GAP_DP = 12f
-    const val PILL_GAP_DP = 10f
-    const val ROW_WIDTH_DP = 307f
-    const val CIRC_MIN_GAP_DP = 6f
-
-    private val PILL_HEIGHTS_DP = floatArrayOf(52f, 58f, 64f)
-    private val CIRCLE_SIZES_DP = floatArrayOf(40f, 44f, 48f)
+    const val ROW_INSET_DP = LockWidgetsGeometry.ROW_INSET_DP
+    const val ROW_CLOCK_GAP_DP = LockWidgetsGeometry.ROW_CLOCK_GAP_DP
+    const val ROW_SENSOR_GAP_DP = LockWidgetsGeometry.ROW_SENSOR_GAP_DP
+    const val ROW_NOWBAR_GAP_DP = LockWidgetsGeometry.ROW_NOWBAR_GAP_DP
+    const val ROW_GAP_DP = LockWidgetsGeometry.ROW_GAP_DP
+    const val PILL_GAP_DP = LockWidgetsGeometry.PILL_GAP_DP
+    const val ROW_WIDTH_DP = LockWidgetsGeometry.ROW_WIDTH_DP
+    const val CIRC_MIN_GAP_DP = LockWidgetsGeometry.CIRC_MIN_GAP_DP
 
     fun isEnabled(context: Context): Boolean =
         Settings.System.getIntForUser(
@@ -117,41 +113,13 @@ object LockScreenWidgetsLayout {
                     DEFAULT_SIZE,
                     UserHandle.USER_CURRENT,
                 )
-                .coerceIn(0, PILL_HEIGHTS_DP.lastIndex)
-        val slots = readSlots(context)
-        val slotLimit =
-            when (layout) {
-                LAYOUT_PILLS -> 2
-                LAYOUT_GRID -> 4
-                else -> 6
-            }
-        val hideMedia = NowBarSettings.hidesLockscreenMedia(context)
-        var pills = 0
-        var circles = 0
-        for (i in 0 until min(slotLimit, slots.size)) {
-            val id = slots[i]
-            if (id.isEmpty() || id == "none" || (id == "media" && hideMedia)) continue
-            when (layout) {
-                LAYOUT_CIRCLES -> circles++
-                LAYOUT_PILLS_CIRCLES -> if (i < 2) pills++ else circles++
-                else -> pills++
-            }
-        }
-        if (pills == 0 && circles == 0) return 0
-        val pillRows = ceil(pills / 2.0).toInt()
-        var heightDp =
-            if (pillRows > 0) {
-                pillRows * PILL_HEIGHTS_DP[sizeIdx] + (pillRows - 1) * PILL_GAP_DP
-            } else {
-                0f
-            }
-        if (circles > 0) {
-            val maxCircle =
-                ((ROW_WIDTH_DP - (circles - 1) * CIRC_MIN_GAP_DP) / circles).toInt().toFloat()
-            val circleDp = min(CIRCLE_SIZES_DP[sizeIdx], maxCircle)
-            heightDp += (if (pillRows > 0) ROW_GAP_DP else 0f) + circleDp
-        }
-        val density = context.resources.displayMetrics.density
-        return (heightDp * density).toInt()
+                .coerceIn(0, 2)
+        return LockWidgetsGeometry.estimateHeightPx(
+            density = context.resources.displayMetrics.density,
+            layout = layout,
+            size = sizeIdx,
+            slotTypes = readSlots(context),
+            hideMedia = NowBarSettings.hidesLockscreenMedia(context),
+        )
     }
 }
