@@ -10,4 +10,8 @@
     <string name="quick_settings_ringer_label">Ringer mode</string>
     <string name="torch_active">Torch Active</string>
     <string name="google_wallet">Google Wallet</string>
+    <string name="lockscreen_widgets_unlock_wifi">Unlock to change Wi-Fi</string>
+    <string name="lockscreen_widgets_unlock_data">Unlock to change Mobile data</string>
+    <string name="lockscreen_widgets_unlock_bt">Unlock to change Bluetooth</string>
+    <string name="lockscreen_widgets_unlock_hotspot">Unlock to change Hotspot</string>
 </resources>

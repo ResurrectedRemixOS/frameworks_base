@@ -5,10 +5,12 @@
 package com.android.systemui.lockscreen
 
 import android.content.Context
+import android.content.Intent
 import android.database.ContentObserver
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
 import android.os.UserHandle
+import android.os.UserManager
 import android.provider.Settings
 import android.telephony.SubscriptionManager
 import android.view.View
@@ -16,6 +18,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.Observer
 import androidx.lifecycle.repeatOnLifecycle
 import com.android.internal.util.android.OmniJawsClient
+import com.android.settingslib.satellite.SatelliteDialogUtils.TYPE_IS_BLUETOOTH
+import com.android.settingslib.satellite.SatelliteDialogUtils.mayStartSatelliteWarningDialog
 import com.android.systemui.animation.Expandable
 import com.android.systemui.bluetooth.ui.viewModel.BluetoothDetailsContentViewModel
 import com.android.systemui.dagger.SysUISingleton
@@ -23,18 +27,23 @@ import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
 import com.android.systemui.lifecycle.repeatWhenAttached
+import com.android.systemui.plugins.ActivityStarter
+import com.android.systemui.plugins.FalsingManager
 import com.android.systemui.qs.tiles.dialog.InternetDialogManager
 import com.android.systemui.res.R
 import com.android.systemui.rr.nowbar.NowBarSettings
 import com.android.systemui.settings.UserTracker
+import com.android.systemui.statusbar.KeyguardIndicationController
 import com.android.systemui.statusbar.connectivity.AccessPointController
 import com.android.systemui.statusbar.pipeline.mobile.data.repository.MobileConnectionsRepository
 import com.android.systemui.statusbar.pipeline.wifi.data.repository.WifiRepository
 import com.android.systemui.statusbar.pipeline.wifi.shared.model.WifiNetworkModel
 import com.android.systemui.statusbar.policy.BluetoothController
 import com.android.systemui.statusbar.policy.ConfigurationController
+import com.android.systemui.statusbar.policy.DataSaverController
 import com.android.systemui.statusbar.policy.FlashlightController
 import com.android.systemui.statusbar.policy.HotspotController
+import com.android.systemui.statusbar.policy.KeyguardStateController
 import com.android.systemui.util.RingerModeTracker
 import dagger.Lazy
 import java.util.Locale
@@ -42,6 +51,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
@@ -60,18 +70,24 @@ import kotlinx.coroutines.withContext
 class LockScreenWidgetsController(
     private val context: Context,
     private val accessPointController: AccessPointController,
+    private val activityStarter: ActivityStarter,
     private val bluetoothController: BluetoothController,
     private val bluetoothDetailsContentViewModel: Lazy<BluetoothDetailsContentViewModel>,
     private val configurationController: ConfigurationController,
+    private val dataSaverController: DataSaverController,
+    private val falsingManager: FalsingManager,
     private val flashlightController: FlashlightController,
     private val hotspotController: HotspotController,
+    private val indicationController: KeyguardIndicationController,
     private val internetDialogManager: InternetDialogManager,
+    private val keyguardStateController: KeyguardStateController,
     private val wifiRepository: WifiRepository,
     private val mobileConnectionsRepository: MobileConnectionsRepository,
     private val ringerModeTracker: RingerModeTracker,
     private val audioManager: AudioManager,
     private val keyguardInteractor: KeyguardInteractor,
     private val activityLauncherUtils: ActivityLauncherUtils,
+    private val userManager: UserManager,
     private val userTracker: UserTracker,
     private val bgDispatcher: CoroutineDispatcher,
     private val mainDispatcher: CoroutineDispatcher,
@@ -82,18 +98,24 @@ class LockScreenWidgetsController(
     @Inject
     constructor(
         private val accessPointController: AccessPointController,
+        private val activityStarter: ActivityStarter,
         private val bluetoothController: BluetoothController,
         private val bluetoothDetailsContentViewModel: Lazy<BluetoothDetailsContentViewModel>,
         private val configurationController: ConfigurationController,
+        private val dataSaverController: DataSaverController,
+        private val falsingManager: FalsingManager,
         private val flashlightController: FlashlightController,
         private val hotspotController: HotspotController,
+        private val indicationController: KeyguardIndicationController,
         private val internetDialogManager: InternetDialogManager,
+        private val keyguardStateController: KeyguardStateController,
         private val wifiRepository: WifiRepository,
         private val mobileConnectionsRepository: MobileConnectionsRepository,
         private val ringerModeTracker: RingerModeTracker,
         private val audioManager: AudioManager,
         private val keyguardInteractor: KeyguardInteractor,
         private val activityLauncherUtils: ActivityLauncherUtils,
+        private val userManager: UserManager,
         private val userTracker: UserTracker,
         @Background private val bgDispatcher: CoroutineDispatcher,
         @Main private val mainDispatcher: CoroutineDispatcher,
@@ -102,18 +124,24 @@ class LockScreenWidgetsController(
             LockScreenWidgetsController(
                 context = context,
                 accessPointController = accessPointController,
+                activityStarter = activityStarter,
                 bluetoothController = bluetoothController,
                 bluetoothDetailsContentViewModel = bluetoothDetailsContentViewModel,
                 configurationController = configurationController,
+                dataSaverController = dataSaverController,
+                falsingManager = falsingManager,
                 flashlightController = flashlightController,
                 hotspotController = hotspotController,
+                indicationController = indicationController,
                 internetDialogManager = internetDialogManager,
+                keyguardStateController = keyguardStateController,
                 wifiRepository = wifiRepository,
                 mobileConnectionsRepository = mobileConnectionsRepository,
                 ringerModeTracker = ringerModeTracker,
                 audioManager = audioManager,
                 keyguardInteractor = keyguardInteractor,
                 activityLauncherUtils = activityLauncherUtils,
+                userManager = userManager,
                 userTracker = userTracker,
                 bgDispatcher = bgDispatcher,
                 mainDispatcher = mainDispatcher,
@@ -130,6 +158,7 @@ class LockScreenWidgetsController(
         val size: Int = LockScreenWidgetsLayout.DEFAULT_SIZE,
         val style: Int = 0,
         val transparency: Int = 30,
+        val secure: Boolean = true,
         val nowBarEnabled: Boolean = true,
         val nowBarAboveFingerprint: Boolean = false,
     ) {
@@ -199,7 +228,9 @@ class LockScreenWidgetsController(
     private var btDeviceName: String? = null
     private var ringerMode = AudioManager.RINGER_MODE_NORMAL
     private var hotspotEnabled = false
+    private var dataSaverEnabled = false
     private var weatherSnapshot: WeatherSnapshot? = null
+    private var btClickJob: Job? = null
 
     fun setOnLayoutChangedListener(listener: (() -> Unit)?) {
         onLayoutChangedListener = listener
@@ -394,6 +425,13 @@ class LockScreenWidgetsController(
                 30,
                 UserHandle.USER_CURRENT,
             )
+        val secure =
+            Settings.System.getIntForUser(
+                resolver,
+                LockScreenWidgetsLayout.KEY_SECURE,
+                1,
+                UserHandle.USER_CURRENT,
+            ) == 1
         val nowBarEnabled =
             Settings.System.getIntForUser(
                 resolver,
@@ -422,6 +460,7 @@ class LockScreenWidgetsController(
             size = size,
             style = style,
             transparency = transparency,
+            secure = secure,
             nowBarEnabled = nowBarEnabled,
             nowBarAboveFingerprint = nowBarAbove,
         )
@@ -580,13 +619,20 @@ class LockScreenWidgetsController(
 
                 override fun onHotspotAvailabilityChanged(available: Boolean) {}
             }
+        val dataSaverListener =
+            DataSaverController.Listener { saving ->
+                launch(mainDispatcher) { dataSaverEnabled = saving }
+            }
         hotspotController.addCallback(callback)
+        dataSaverController.addCallback(dataSaverListener)
         try {
             hotspotEnabled = hotspotController.isHotspotEnabled
+            dataSaverEnabled = withContext(bgDispatcher) { dataSaverController.isDataSaverEnabled }
             pushStateToView()
             awaitCancellation()
         } finally {
             hotspotController.removeCallback(callback)
+            dataSaverController.removeCallback(dataSaverListener)
         }
     }
 
@@ -792,7 +838,88 @@ class LockScreenWidgetsController(
         view.updateState(settings, buildTileStates(), dozing)
     }
 
+    private fun canHandleTap(longTap: Boolean): Boolean {
+        if (dozing) return false
+        val view = boundView ?: return false
+        if (!view.isInteractiveAlpha()) return false
+        return if (longTap) {
+            !falsingManager.isFalseLongTap(FalsingManager.LOW_PENALTY)
+        } else {
+            !falsingManager.isFalseTap(FalsingManager.LOW_PENALTY)
+        }
+    }
+
+    private fun requiresUnlock(): Boolean =
+        settings.secure &&
+            keyguardStateController.isMethodSecure &&
+            !keyguardStateController.canDismissLockScreen()
+
+    private fun runConnectivityAction(slotIndex: Int, type: String, action: () -> Unit) {
+        if (requiresUnlock()) {
+            boundView?.notifyTileBlocked(slotIndex, type)
+            unlockIndicationRes(type)?.let { indicationController.showTransientIndication(it) }
+            activityStarter.dismissKeyguardThenExecute(
+                {
+                    action()
+                    false
+                },
+                null,
+                true,
+            )
+            return
+        }
+        action()
+    }
+
+    private fun unlockIndicationRes(type: String): Int? =
+        when (type) {
+            "wifi" -> R.string.lockscreen_widgets_unlock_wifi
+            "data" -> R.string.lockscreen_widgets_unlock_data
+            "bt" -> R.string.lockscreen_widgets_unlock_bt
+            "hotspot" -> R.string.lockscreen_widgets_unlock_hotspot
+            else -> null
+        }
+
+    private fun runBluetoothWithSatelliteCheck(action: () -> Unit) {
+        val scope = activeScope ?: return
+        if (btClickJob?.isCompleted == false) return
+        btClickJob =
+            mayStartSatelliteWarningDialog(context, scope, TYPE_IS_BLUETOOTH) { allowed ->
+                if (allowed) {
+                    action()
+                }
+            }
+    }
+
+    private fun toggleHotspot(slotIndex: Int) {
+        val turningOn = !hotspotEnabled
+        if (turningOn && dataSaverEnabled) {
+            boundView?.notifyTileBlocked(slotIndex, "hotspot")
+            return
+        }
+        val scope = activeScope ?: return
+        scope.launch {
+            val unlocked =
+                withContext(bgDispatcher) {
+                    userManager.isUserUnlockingOrUnlocked(userTracker.userId)
+                }
+            if (turningOn && !unlocked) {
+                activityStarter.postQSRunnableDismissingKeyguard {
+                    runBackground {
+                        if (!dataSaverController.isDataSaverEnabled) {
+                            hotspotController.setHotspotEnabled(true)
+                        }
+                    }
+                }
+                return@launch
+            }
+            withContext(bgDispatcher) { hotspotController.setHotspotEnabled(turningOn) }
+            boundView?.notifyTileToggled(slotIndex, "hotspot", turningOn)
+        }
+    }
+
     override fun onTileClick(slotIndex: Int, type: String, view: View) {
+        if (!canHandleTap(longTap = false)) return
         when (type) {
             "torch" -> {
                 val next = !torchEnabled
@@ -801,27 +928,42 @@ class LockScreenWidgetsController(
                 flashlightController.setFlashlight(next)
                 boundView?.notifyTileToggled(slotIndex, type, next)
             }
-            "wifi" -> {
-                val next = !wifiEnabled
-                runBackground {
-                    if (next) wifiRepository.enableWifi() else wifiRepository.disableWifi()
+            "wifi" ->
+                runConnectivityAction(slotIndex, type) {
+                    val next = !wifiEnabled
+                    runBackground {
+                        if (next) wifiRepository.enableWifi() else wifiRepository.disableWifi()
+                    }
+                    boundView?.notifyTileToggled(slotIndex, type, next)
                 }
-                boundView?.notifyTileToggled(slotIndex, type, next)
-            }
-            "data" -> {
-                val subId = mobileSubId ?: return
-                if (!SubscriptionManager.isValidSubscriptionId(subId)) return
-                val next = !mobileDataEnabled
-                runBackground {
-                    mobileConnectionsRepository.getRepoForSubId(subId).setDataEnabled(next)
+            "data" ->
+                runConnectivityAction(slotIndex, type) {
+                    val subId = mobileSubId
+                    if (subId == null || !SubscriptionManager.isValidSubscriptionId(subId)) {
+                        boundView?.notifyTileBlocked(slotIndex, type)
+                        return@runConnectivityAction
+                    }
+                    val next = !mobileDataEnabled
+                    runBackground {
+                        mobileConnectionsRepository.getRepoForSubId(subId).setDataEnabled(next)
+                    }
+                    boundView?.notifyTileToggled(slotIndex, type, next)
                 }
-                boundView?.notifyTileToggled(slotIndex, type, next)
-            }
-            "bt" -> {
-                val next = !btEnabled
-                runBackground { bluetoothController.setBluetoothEnabled(next) }
-                boundView?.notifyTileToggled(slotIndex, type, next)
-            }
+            "bt" ->
+                runConnectivityAction(slotIndex, type) {
+                    runBluetoothWithSatelliteCheck {
+                        if (!bluetoothController.canConfigBluetooth()) {
+                            activityStarter.postStartActivityDismissingKeyguard(
+                                Intent(Settings.ACTION_BLUETOOTH_SETTINGS),
+                                0,
+                            )
+                            return@runBluetoothWithSatelliteCheck
+                        }
+                        val next = !btEnabled
+                        runBackground { bluetoothController.setBluetoothEnabled(next) }
+                        boundView?.notifyTileToggled(slotIndex, type, next)
+                    }
+                }
             "ringer" -> {
                 val next =
                     if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
@@ -836,11 +978,8 @@ class LockScreenWidgetsController(
                     next == AudioManager.RINGER_MODE_VIBRATE,
                 )
             }
-            "hotspot" -> {
-                val next = !hotspotEnabled
-                runBackground { hotspotController.setHotspotEnabled(next) }
-                boundView?.notifyTileToggled(slotIndex, type, next)
-            }
+            "hotspot" ->
+                runConnectivityAction(slotIndex, type) { toggleHotspot(slotIndex) }
             "timer" -> activityLauncherUtils.launchTimer()
             "calculator" -> activityLauncherUtils.launchCalculator()
             "weather" -> activityLauncherUtils.launchWeatherApp()
@@ -850,23 +989,30 @@ class LockScreenWidgetsController(
     }
 
     override fun onTileLongClick(slotIndex: Int, type: String, view: View): Boolean {
+        if (!canHandleTap(longTap = true)) return true
         return when (type) {
             "wifi",
             "data",
             "hotspot" -> {
-                internetDialogManager.create(
-                    true,
-                    accessPointController.canConfigMobileData(),
-                    accessPointController.canConfigWifi(),
-                    Expandable.fromView(view),
-                )
+                runConnectivityAction(slotIndex, type) {
+                    internetDialogManager.create(
+                        true,
+                        accessPointController.canConfigMobileData(),
+                        accessPointController.canConfigWifi(),
+                        Expandable.fromView(view),
+                    )
+                }
                 true
             }
             "bt" -> {
-                bluetoothDetailsContentViewModel.get().showDialog(Expandable.fromView(view))
+                runConnectivityAction(slotIndex, type) {
+                    runBluetoothWithSatelliteCheck {
+                        bluetoothDetailsContentViewModel.get().showDialog(Expandable.fromView(view))
+                    }
+                }
                 true
             }
-            else -> false
+            else -> true
         }
     }
 
@@ -888,6 +1034,7 @@ class LockScreenWidgetsController(
                 LockScreenWidgetsLayout.KEY_POSITION,
                 LockScreenWidgetsLayout.KEY_SIZE,
                 LockScreenWidgetsLayout.KEY_TINT,
+                LockScreenWidgetsLayout.KEY_SECURE,
                 NowBarSettings.KEY_ENABLED,
                 NowBarSettings.KEY_ABOVE_FINGERPRINT,
             )

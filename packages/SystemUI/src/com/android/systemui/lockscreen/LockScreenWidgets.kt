@@ -49,6 +49,9 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(co
     private var lastSettings: LockScreenWidgetsController.SettingsState? = null
     private var lastStates: Map<String, WidgetTileState> = emptyMap()
     private var isDozing = false
+    private var effectiveAlpha = 1f
+
+    fun isInteractiveAlpha(): Boolean = effectiveAlpha >= INTERACTIVE_ALPHA_THRESHOLD
 
     fun setActionHandler(handler: WidgetTileActionHandler?) {
         actionHandler = handler
@@ -131,15 +134,13 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(co
             fab.icon = tile.iconDrawable ?: context.getDrawable(tile.iconRes)
             fab.text = tile.stateText.ifEmpty { tile.label }
             fab.setOnClickListener { actionHandler?.onTileClick(i, type, it) }
-            fab.setOnLongClickListener(
+            fab.setOnLongClickListener {
                 if (tile.longClickable) {
-                    View.OnLongClickListener {
-                        actionHandler?.onTileLongClick(i, type, it) ?: false
-                    }
+                    actionHandler?.onTileLongClick(i, type, it) ?: true
                 } else {
-                    null
+                    true
                 }
-            )
+            }
             val lp = fab.layoutParams as? LinearLayout.LayoutParams
             if (lp != null) {
                 if (visibleMainCount == 1) {
@@ -174,15 +175,13 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(co
                 iv.setImageResource(tile.iconRes)
             }
             iv.setOnClickListener { actionHandler?.onTileClick(slotIndex, type, it) }
-            iv.setOnLongClickListener(
+            iv.setOnLongClickListener {
                 if (tile.longClickable) {
-                    View.OnLongClickListener {
-                        actionHandler?.onTileLongClick(slotIndex, type, it) ?: false
-                    }
+                    actionHandler?.onTileLongClick(slotIndex, type, it) ?: true
                 } else {
-                    null
+                    true
                 }
-            )
+            }
         }
 
         mainContainer?.visibility = if (visibleMainCount > 0) View.VISIBLE else View.GONE
@@ -252,5 +251,9 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(co
         fab?.backgroundTintList = ColorStateList.valueOf(bgTint)
         fab?.iconTint = if (preserveIconColor) null else ColorStateList.valueOf(fgTint)
         fab?.setTextColor(fgTint)
+    }
+
+    companion object {
+        const val INTERACTIVE_ALPHA_THRESHOLD = 0.95f
     }
 }
