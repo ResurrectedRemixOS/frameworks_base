@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: The Resurrected Remix Project
+ * SPDX-FileCopyrightText: 2024 the risingOS Android Project
  * SPDX-License-Identifier: Apache-2.0
  */
 package com.android.systemui.lockscreen
