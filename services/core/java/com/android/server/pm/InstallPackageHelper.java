@@ -1275,7 +1275,14 @@ final class InstallPackageHelper {
             }
 
             try (PackageManagerTracedLock installLock = mPm.mInstallLock.acquireLock()) {
-                final int[] newUsers = getNewUsers(request, allUsers);
+                int[] newUsers = getNewUsers(request, allUsers);
+                if (enablePccFrameworkSupport() && ps.getPccId() > 0) {
+                    for (int userId : allUsers) {
+                        if (ps.getInstalled(userId) && ps.getPccCeDataInode(userId) == 0) {
+                            newUsers = ArrayUtils.appendInt(newUsers, userId);
+                        }
+                    }
+                }
                 // Hardcode previousAppId to 0 to disable any data migration (http://b/221088088)
                 mAppDataHelper.prepareAppDataPostCommitLIF(ps, 0, newUsers);
                 if (request.isClearCodeCache()) {
