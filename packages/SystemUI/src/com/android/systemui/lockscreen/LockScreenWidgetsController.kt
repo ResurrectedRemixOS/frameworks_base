@@ -11,6 +11,7 @@ import android.graphics.drawable.Drawable
 import android.media.AudioManager
 import android.os.UserHandle
 import android.os.UserManager
+import android.os.Vibrator
 import android.provider.Settings
 import android.telephony.SubscriptionManager
 import android.view.View
@@ -187,14 +188,16 @@ class LockScreenWidgetsController(
 
     data class SettingsState(
         val enabled: Boolean = false,
-        val mainSlots: List<String> = emptyList(),
-        val secondarySlots: List<String> = emptyList(),
+        val mainSlots: List<String> =
+            LockScreenWidgetsLayout.parseSlots(LockScreenWidgetsLayout.DEFAULT_MAIN, 2),
+        val secondarySlots: List<String> =
+            LockScreenWidgetsLayout.parseSlots(LockScreenWidgetsLayout.DEFAULT_EXTRAS, 4),
         val layout: Int = LockScreenWidgetsLayout.DEFAULT_LAYOUT,
         val position: Int = LockScreenWidgetsLayout.DEFAULT_POSITION,
         val tint: Int = LockScreenWidgetsLayout.DEFAULT_TINT,
         val size: Int = LockScreenWidgetsLayout.DEFAULT_SIZE,
         val style: Int = 0,
-        val transparency: Int = 30,
+        val transparency: Int = LockScreenWidgetsLayout.DEFAULT_TRANSPARENCY,
         val hideAod: Boolean = true,
         val secure: Boolean = true,
         val nowBarEnabled: Boolean = true,
@@ -249,6 +252,9 @@ class LockScreenWidgetsController(
         val text: String,
         val icon: Drawable?,
     )
+
+    private val hasVibrator: Boolean =
+        context.getSystemService(Vibrator::class.java)?.hasVibrator() == true
 
     private var boundView: LockScreenWidgets? = null
     private var activeScope: CoroutineScope? = null
@@ -519,7 +525,7 @@ class LockScreenWidgetsController(
             Settings.System.getIntForUser(
                 resolver,
                 LockScreenWidgetsLayout.KEY_TRANSPARENCY,
-                30,
+                LockScreenWidgetsLayout.DEFAULT_TRANSPARENCY,
                 UserHandle.USER_CURRENT,
             )
         val hideAod =
@@ -551,9 +557,15 @@ class LockScreenWidgetsController(
                 UserHandle.USER_CURRENT,
             ) == 1
         val mainSlots =
-            if (mainRaw != null) mainRaw.split(',').map { it.trim() } else emptyList()
+            LockScreenWidgetsLayout.parseSlots(
+                mainRaw ?: LockScreenWidgetsLayout.DEFAULT_MAIN,
+                2,
+            )
         val secondarySlots =
-            if (extrasRaw != null) extrasRaw.split(',').map { it.trim() } else emptyList()
+            LockScreenWidgetsLayout.parseSlots(
+                extrasRaw ?: LockScreenWidgetsLayout.DEFAULT_EXTRAS,
+                4,
+            )
         return SettingsState(
             enabled = enabled,
             mainSlots = mainSlots,
@@ -877,16 +889,27 @@ class LockScreenWidgetsController(
                     else context.getString(R.string.quick_settings_flashlight_label),
             )
 
-        val ringerVibrate = ringerMode == AudioManager.RINGER_MODE_VIBRATE
         val ringerLabel = context.getString(R.string.quick_settings_ringer_label)
+        val ringerActive = ringerMode != AudioManager.RINGER_MODE_SILENT
+        val ringerIcon =
+            when (ringerMode) {
+                AudioManager.RINGER_MODE_VIBRATE -> R.drawable.ic_volume_ringer_vibrate
+                AudioManager.RINGER_MODE_SILENT -> R.drawable.ic_volume_ringer_mute
+                else -> R.drawable.ic_volume_ringer
+            }
+        val ringerState =
+            when (ringerMode) {
+                AudioManager.RINGER_MODE_VIBRATE -> context.getString(R.string.qs_sound_tile_vibrate)
+                AudioManager.RINGER_MODE_SILENT -> context.getString(R.string.qs_sound_tile_silent)
+                else -> context.getString(R.string.qs_sound_tile_ring)
+            }
         map["ringer"] =
             WidgetTileState(
                 type = "ringer",
-                active = ringerVibrate,
-                iconRes =
-                    if (ringerVibrate) R.drawable.ic_vibration_24 else R.drawable.ic_ring_volume_24,
+                active = ringerActive,
+                iconRes = ringerIcon,
                 label = ringerLabel,
-                stateText = ringerLabel,
+                stateText = ringerState,
             )
 
         val hotspotLabel = context.getString(R.string.accessibility_status_bar_hotspot)
@@ -948,7 +971,7 @@ class LockScreenWidgetsController(
                 type = "wallet",
                 active = false,
                 iconRes = R.drawable.ic_wallet_lockscreen,
-                label = context.getString(R.string.google_wallet),
+                label = context.getString(R.string.wallet_title),
             )
 
         map["qrscanner"] =
@@ -1128,16 +1151,18 @@ class LockScreenWidgetsController(
                 }
             "ringer" -> {
                 val next =
-                    if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
-                        AudioManager.RINGER_MODE_VIBRATE
-                    } else {
-                        AudioManager.RINGER_MODE_NORMAL
+                    when (ringerMode) {
+                        AudioManager.RINGER_MODE_NORMAL ->
+                            if (hasVibrator) AudioManager.RINGER_MODE_VIBRATE
+                            else AudioManager.RINGER_MODE_SILENT
+                        AudioManager.RINGER_MODE_VIBRATE -> AudioManager.RINGER_MODE_SILENT
+                        else -> AudioManager.RINGER_MODE_NORMAL
                     }
                 runBackground { audioManager.setRingerModeInternal(next) }
                 boundView?.notifyTileToggled(
                     slotIndex,
                     type,
-                    next == AudioManager.RINGER_MODE_VIBRATE,
+                    next != AudioManager.RINGER_MODE_SILENT,
                 )
             }
             "hotspot" ->
@@ -1146,7 +1171,7 @@ class LockScreenWidgetsController(
             "timer" -> activityLauncherUtils.launchTimer()
             "calculator" -> activityLauncherUtils.launchCalculator()
             "weather" -> activityLauncherUtils.launchWeatherApp()
-            "wallet" -> activityLauncherUtils.launchWalletApp()
+            "wallet" -> activityLauncherUtils.launchWalletApp(view)
             "qrscanner" -> activityLauncherUtils.launchQrScanner()
         }
     }
@@ -1155,14 +1180,22 @@ class LockScreenWidgetsController(
         if (!canHandleTap(longTap = true)) return true
         return when (type) {
             "wifi",
-            "data",
-            "hotspot" -> {
+            "data" -> {
                 runConnectivityAction(slotIndex, type) {
                     internetDialogManager.create(
                         true,
                         accessPointController.canConfigMobileData(),
                         accessPointController.canConfigWifi(),
                         Expandable.fromView(view),
+                    )
+                }
+                true
+            }
+            "hotspot" -> {
+                runConnectivityAction(slotIndex, type) {
+                    activityStarter.postStartActivityDismissingKeyguard(
+                        Intent(Settings.ACTION_WIFI_TETHER_SETTING),
+                        0,
                     )
                 }
                 true
