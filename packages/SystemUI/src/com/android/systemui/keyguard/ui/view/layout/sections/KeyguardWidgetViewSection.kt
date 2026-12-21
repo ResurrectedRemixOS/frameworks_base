@@ -34,6 +34,7 @@ import com.android.systemui.lockscreen.LockScreenWidgetsLayout
 import com.android.systemui.plugins.keyguard.ui.clocks.ClockViewIds
 import com.android.systemui.res.R
 import com.android.systemui.rr.nowbar.NowBarRepository
+import com.android.systemui.shade.domain.interactor.ShadeModeInteractor
 import com.android.systemui.shared.R as sharedR
 import dagger.Lazy
 import javax.inject.Inject
@@ -48,6 +49,7 @@ constructor(
     private val nowBarRepository: NowBarRepository,
     private val deviceEntryIconViewModel: Lazy<DeviceEntryIconViewModel>,
     private val keyguardBlueprintInteractor: Lazy<KeyguardBlueprintInteractor>,
+    private val shadeModeInteractor: ShadeModeInteractor,
 ) : KeyguardSection() {
 
     private var widgetView: LockScreenWidgets? = null
@@ -107,7 +109,10 @@ constructor(
         val density = context.resources.displayMetrics.density
         val insetPx = (LockScreenWidgetsLayout.ROW_INSET_DP * density).toInt()
         val endTarget =
-            if (constraintSet.getConstraint(R.id.split_shade_guideline) != null) {
+            if (
+                !shadeModeInteractor.isFullWidthShade.value &&
+                    constraintSet.getConstraint(R.id.split_shade_guideline) != null
+            ) {
                 R.id.split_shade_guideline
             } else {
                 ConstraintSet.PARENT_ID
