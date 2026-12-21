@@ -74,6 +74,8 @@ import com.android.systemui.statusbar.policy.domain.interactor.ZenModeInteractor
 import com.android.systemui.statusbar.policy.ui.dialog.ModesDialogDelegate
 import com.android.systemui.util.RingerModeTracker
 import com.android.systemui.window.domain.interactor.WindowRootViewBlurInteractor
+import com.google.android.msdl.data.model.MSDLToken
+import com.google.android.msdl.domain.MSDLPlayer
 import dagger.Lazy
 import java.util.Locale
 import java.util.Optional
@@ -128,11 +130,12 @@ class LockScreenWidgetsController(
     private val glassRepository: GlassRepository,
     private val minModeManager: Optional<MinModeManager>,
     private val activityLauncherUtils: ActivityLauncherUtils,
+    private val msdlPlayer: MSDLPlayer,
     private val userManager: UserManager,
     private val userTracker: UserTracker,
     private val bgDispatcher: CoroutineDispatcher,
     private val mainDispatcher: CoroutineDispatcher,
-) : WidgetTileActionHandler {
+) : WidgetTileActionHandler, WidgetVisualFeedback {
 
     @SysUISingleton
     class Factory
@@ -167,6 +170,7 @@ class LockScreenWidgetsController(
         private val glassRepository: GlassRepository,
         private val minModeManager: Optional<MinModeManager>,
         private val activityLauncherUtils: ActivityLauncherUtils,
+        private val msdlPlayer: MSDLPlayer,
         private val userManager: UserManager,
         private val userTracker: UserTracker,
         @Background private val bgDispatcher: CoroutineDispatcher,
@@ -203,6 +207,7 @@ class LockScreenWidgetsController(
                 glassRepository = glassRepository,
                 minModeManager = minModeManager,
                 activityLauncherUtils = activityLauncherUtils,
+                msdlPlayer = msdlPlayer,
                 userManager = userManager,
                 userTracker = userTracker,
                 bgDispatcher = bgDispatcher,
@@ -225,6 +230,7 @@ class LockScreenWidgetsController(
         val solidInBatterySaver: Boolean = true,
         val hideAod: Boolean = true,
         val secure: Boolean = true,
+        val haptics: Boolean = true,
         val nowBarEnabled: Boolean = true,
         val nowBarMusicEnabled: Boolean = true,
         val nowBarAboveFingerprint: Boolean = false,
@@ -328,6 +334,7 @@ class LockScreenWidgetsController(
     fun bind(view: LockScreenWidgets): DisposableHandle {
         boundView = view
         view.setActionHandler(this)
+        view.setVisualFeedback(this)
         val handle =
             view.repeatWhenAttached {
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -492,6 +499,7 @@ class LockScreenWidgetsController(
             activeScope = null
             if (boundView === view) {
                 view.setActionHandler(null)
+                view.setVisualFeedback(null)
                 boundView = null
             }
         }
@@ -614,6 +622,13 @@ class LockScreenWidgetsController(
                 1,
                 UserHandle.USER_CURRENT,
             ) == 1
+        val haptics =
+            Settings.System.getIntForUser(
+                resolver,
+                LockScreenWidgetsLayout.KEY_HAPTICS,
+                1,
+                UserHandle.USER_CURRENT,
+            ) == 1
         val nowBarEnabled =
             Settings.System.getIntForUser(
                 resolver,
@@ -658,6 +673,7 @@ class LockScreenWidgetsController(
             solidInBatterySaver = solidInBatterySaver,
             hideAod = hideAod,
             secure = secure,
+            haptics = haptics,
             nowBarEnabled = nowBarEnabled,
             nowBarMusicEnabled = nowBarMusicEnabled,
             nowBarAboveFingerprint = nowBarAbove,
@@ -1510,6 +1526,16 @@ class LockScreenWidgetsController(
         }
     }
 
+    override fun onTileToggled(slotIndex: Int, type: String, newActive: Boolean) {
+        if (!settings.haptics) return
+        msdlPlayer.playToken(if (newActive) MSDLToken.SWITCH_ON else MSDLToken.SWITCH_OFF)
+    }
+
+    override fun onTileBlocked(slotIndex: Int, type: String) {
+        if (!settings.haptics) return
+        msdlPlayer.playToken(MSDLToken.FAILURE)
+    }
+
     private fun runBackground(block: () -> Unit) {
         activeScope?.launch(bgDispatcher) { block() }
     }
@@ -1527,6 +1553,7 @@ class LockScreenWidgetsController(
                 LockScreenWidgetsLayout.KEY_TINT,
                 LockScreenWidgetsLayout.KEY_HIDE_AOD,
                 LockScreenWidgetsLayout.KEY_SECURE,
+                LockScreenWidgetsLayout.KEY_HAPTICS,
                 GlassSettings.MATERIAL,
                 GlassSettings.SOLID_IN_BATTERY_SAVER,
                 NowBarSettings.KEY_ENABLED,

@@ -70,6 +70,20 @@ constructor(
 
     fun getTileView(slotIndex: Int): LockWidgetTileView? = tileViews.getOrNull(slotIndex)
 
+    fun animateTileToggle(slotIndex: Int, newActive: Boolean) {
+        tileViews.getOrNull(slotIndex)?.animateToggle(newActive)
+    }
+
+    fun animateTileBlocked(slotIndex: Int) {
+        tileViews.getOrNull(slotIndex)?.animateBlocked()
+    }
+
+    fun cancelAnimations() {
+        for (tile in tileViews) {
+            tile.cancelAnimations()
+        }
+    }
+
     fun setEffectiveBlurAlpha(alpha: Float) {
         for (tile in tileViews) {
             tile.setEffectiveBlurAlpha(alpha)

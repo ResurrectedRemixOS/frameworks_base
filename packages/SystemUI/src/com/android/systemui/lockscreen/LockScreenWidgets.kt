@@ -159,6 +159,7 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
     }
 
     override fun onDetachedFromWindow() {
+        cancelAnimations()
         setBlurActive(false)
         setEffectiveBlurAlpha(0f)
         super.onDetachedFromWindow()
@@ -173,10 +174,12 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
     }
 
     fun notifyTileToggled(slotIndex: Int, type: String, newActive: Boolean) {
+        animateTileToggle(slotIndex, newActive)
         visualFeedback?.onTileToggled(slotIndex, type, newActive)
     }
 
     fun notifyTileBlocked(slotIndex: Int, type: String) {
+        animateTileBlocked(slotIndex)
         visualFeedback?.onTileBlocked(slotIndex, type)
     }
 
@@ -213,6 +216,7 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
     private fun render() {
         val settings = lastSettings
         if (settings == null || !settings.enabled || isMinMode || isDozing) {
+            cancelAnimations()
             setEffectiveBlurAlpha(0f)
             update(emptyList(), currentStyle.copy(surfaceBlurEnabled = false))
             visibility = GONE

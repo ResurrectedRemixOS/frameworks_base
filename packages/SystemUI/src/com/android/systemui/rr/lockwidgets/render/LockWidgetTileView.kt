@@ -4,6 +4,12 @@
  */
 package com.android.systemui.rr.lockwidgets.render
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.Keyframe
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
@@ -19,14 +25,18 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.SystemClock
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.view.animation.PathInterpolator
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.internal.util.catalyxx.GlassSettings
+import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -86,8 +96,17 @@ constructor(
     private var lastAppliedRippleColor = 0x33FFFFFF
 
     private val clipPath = Path()
+    private val revealPath = Path()
     private val drawRect = RectF()
     private val strokeRect = RectF()
+
+    private var hasInitialBind = false
+    private var targetRevealActive = false
+    private var revealProgress = 0f
+    private var toggleHoldUntilMs = 0L
+    private var pressAnimator: ValueAnimator? = null
+    private var revealAnimator: ValueAnimator? = null
+    private var blockedAnimator: ObjectAnimator? = null
 
     private var cachedShaderW = -1
     private var cachedShaderH = -1
@@ -125,6 +144,8 @@ constructor(
         nextStyle: LockWidgetStyleConfig,
         pillShape: Boolean,
     ) {
+        val prevType = spec.type
+        val prevAod = style.isAodOutline
         val tintChanged = style.tint != nextStyle.tint
         if (boundIconSource !== nextSpec.icon) {
             boundIconSource = nextSpec.icon
@@ -136,6 +157,24 @@ constructor(
         isPill = pillShape
         if (tintChanged) {
             palette = LockWidgetPalette.resolve(context, nextStyle.tint)
+        }
+        if (nextStyle.isAodOutline) {
+            cancelAnimations()
+            hasInitialBind = true
+        } else if (!hasInitialBind || prevType != nextSpec.type || prevAod || !nextSpec.visible) {
+            revealAnimator?.cancel()
+            revealAnimator = null
+            toggleHoldUntilMs = 0L
+            targetRevealActive = nextSpec.active
+            revealProgress = if (nextSpec.active) 1f else 0f
+            hasInitialBind = nextSpec.visible
+        } else if (nextSpec.active != targetRevealActive) {
+            val now = SystemClock.uptimeMillis()
+            if (now >= toggleHoldUntilMs) {
+                startRevealAnimation(nextSpec.active)
+            }
+        } else {
+            toggleHoldUntilMs = 0L
         }
         updateRippleAndElevation()
         syncBlurDrawable()
@@ -170,8 +209,157 @@ constructor(
         return if (layoutDirection == LAYOUT_DIRECTION_RTL) viewWidth - offset else offset
     }
 
+    fun animateToggle(newActive: Boolean) {
+        if (style.isAodOutline || !spec.visible) return
+        toggleHoldUntilMs = SystemClock.uptimeMillis() + TOGGLE_HOLD_MS
+        if (targetRevealActive == newActive && revealAnimator?.isRunning == true) return
+        startRevealAnimation(newActive)
+    }
+
+    fun animateBlocked() {
+        if (style.isAodOutline || !spec.visible) return
+        blockedAnimator?.cancel()
+        blockedAnimator = null
+        if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow || !isShown) {
+            translationX = 0f
+            return
+        }
+        val d = density
+        val pvh =
+            PropertyValuesHolder.ofKeyframe(
+                TRANSLATION_X,
+                Keyframe.ofFloat(0f, 0f),
+                Keyframe.ofFloat(0.22f, -5f * d),
+                Keyframe.ofFloat(0.48f, 4f * d),
+                Keyframe.ofFloat(0.74f, -2f * d),
+                Keyframe.ofFloat(1f, 0f),
+            )
+        blockedAnimator =
+            ObjectAnimator.ofPropertyValuesHolder(this, pvh).apply {
+                duration = BLOCKED_DURATION_MS
+                interpolator = BLOCKED_INTERPOLATOR
+                addListener(
+                    object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            translationX = 0f
+                            if (blockedAnimator === animation) blockedAnimator = null
+                        }
+
+                        override fun onAnimationCancel(animation: Animator) {
+                            translationX = 0f
+                        }
+                    }
+                )
+                start()
+            }
+    }
+
+    fun cancelAnimations() {
+        pressAnimator?.cancel()
+        pressAnimator = null
+        revealAnimator?.cancel()
+        revealAnimator = null
+        blockedAnimator?.cancel()
+        blockedAnimator = null
+        toggleHoldUntilMs = 0L
+        scaleX = 1f
+        scaleY = 1f
+        translationX = 0f
+        targetRevealActive = spec.active
+        revealProgress = if (spec.active) 1f else 0f
+        invalidate()
+    }
+
+    private fun startRevealAnimation(toActive: Boolean) {
+        targetRevealActive = toActive
+        val end = if (toActive) 1f else 0f
+        revealAnimator?.cancel()
+        revealAnimator = null
+        if (
+            !ValueAnimator.areAnimatorsEnabled() ||
+                !isAttachedToWindow ||
+                !isShown ||
+                width <= 0 ||
+                height <= 0
+        ) {
+            revealProgress = end
+            invalidate()
+            return
+        }
+        val start = revealProgress.coerceIn(0f, 1f)
+        if (start == end) {
+            invalidate()
+            return
+        }
+        revealAnimator =
+            ValueAnimator.ofFloat(start, end).apply {
+                duration = REVEAL_DURATION_MS
+                interpolator = REVEAL_INTERPOLATOR
+                addUpdateListener { anim ->
+                    revealProgress = (anim.animatedValue as Float).coerceIn(0f, 1f)
+                    invalidate()
+                }
+                addListener(
+                    object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (revealAnimator === animation) {
+                                revealProgress = end
+                                revealAnimator = null
+                                invalidate()
+                            }
+                        }
+                    }
+                )
+                start()
+            }
+    }
+
+    private fun animatePressState(pressed: Boolean) {
+        val target = if (pressed && !style.isAodOutline && isClickable) PRESS_SCALE else 1f
+        pressAnimator?.cancel()
+        pressAnimator = null
+        if (
+            !ValueAnimator.areAnimatorsEnabled() ||
+                style.isAodOutline ||
+                !isAttachedToWindow ||
+                !isShown
+        ) {
+            scaleX = 1f
+            scaleY = 1f
+            return
+        }
+        val start = scaleX
+        if (start == target) return
+        pressAnimator =
+            ValueAnimator.ofFloat(start, target).apply {
+                duration = PRESS_DURATION_MS
+                interpolator = PRESS_INTERPOLATOR
+                addUpdateListener { anim ->
+                    val s = anim.animatedValue as Float
+                    scaleX = s
+                    scaleY = s
+                }
+                addListener(
+                    object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (pressAnimator === animation) {
+                                scaleX = target
+                                scaleY = target
+                                pressAnimator = null
+                            }
+                        }
+                    }
+                )
+                start()
+            }
+    }
+
     override fun setPressed(pressed: Boolean) {
+        val changed = isPressed != pressed
         super.setPressed(pressed)
+        if (changed) {
+            animatePressState(pressed)
+        }
         if (!pressed && pendingBlurWrap) {
             pendingBlurWrap = false
             syncBlurDrawable()
@@ -184,6 +372,7 @@ constructor(
     }
 
     override fun onDetachedFromWindow() {
+        cancelAnimations()
         dropBlurDrawable()
         super.onDetachedFromWindow()
     }
@@ -191,6 +380,7 @@ constructor(
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         if (visibility != VISIBLE) {
+            cancelAnimations()
             blurDrawable?.setVisible(false, false)
         } else {
             syncBlurDrawable()
@@ -422,26 +612,62 @@ constructor(
             }
         }
 
-        if (spec.active) {
-            val fillAlpha =
-                when (effMaterial) {
-                    GlassSettings.MATERIAL_FROSTED -> 0.94f
-                    GlassSettings.MATERIAL_LIQUID -> 0.84f
-                    else -> 1.0f
-                }
-            fillPaint.color = LockWidgetPalette.withAlpha(palette.activeFill, fillAlpha)
-            canvas.drawRoundRect(drawRect, radius, radius, fillPaint)
-        }
+        val fillAlpha =
+            when (effMaterial) {
+                GlassSettings.MATERIAL_FROSTED -> 0.94f
+                GlassSettings.MATERIAL_LIQUID -> 0.84f
+                else -> 1.0f
+            }
+        fillPaint.color = LockWidgetPalette.withAlpha(palette.activeFill, fillAlpha)
 
-        val contentColor = if (spec.active) palette.activeContent else palette.inactiveContent
-        drawTileContent(
-            canvas = canvas,
-            w = w,
-            h = h,
-            contentColor = contentColor,
-            drawChip = isPill,
-            forceMonochromeIcon = false,
-        )
+        val progress = revealProgress.coerceIn(0f, 1f)
+        if (progress <= 0f) {
+            drawTileContent(
+                canvas = canvas,
+                w = w,
+                h = h,
+                contentColor = palette.inactiveContent,
+                drawChip = isPill,
+                forceMonochromeIcon = false,
+            )
+        } else if (progress >= 1f) {
+            canvas.drawRoundRect(drawRect, radius, radius, fillPaint)
+            drawTileContent(
+                canvas = canvas,
+                w = w,
+                h = h,
+                contentColor = palette.activeContent,
+                drawChip = isPill,
+                forceMonochromeIcon = false,
+            )
+        } else {
+            drawTileContent(
+                canvas = canvas,
+                w = w,
+                h = h,
+                contentColor = palette.inactiveContent,
+                drawChip = isPill,
+                forceMonochromeIcon = false,
+            )
+            val cx = iconCenterX(w)
+            val cy = h / 2f
+            val maxRadius = hypot(max(cx, w - cx), max(cy, h - cy))
+            val currentRadius = maxRadius * progress
+            val save = canvas.save()
+            revealPath.rewind()
+            revealPath.addCircle(cx, cy, currentRadius, Path.Direction.CW)
+            canvas.clipPath(revealPath)
+            canvas.drawRoundRect(drawRect, radius, radius, fillPaint)
+            drawTileContent(
+                canvas = canvas,
+                w = w,
+                h = h,
+                contentColor = palette.activeContent,
+                drawChip = isPill,
+                forceMonochromeIcon = false,
+            )
+            canvas.restoreToCount(save)
+        }
 
         val strokePx = LockWidgetsGeometry.GLASS_STROKE_DP * density
         val half = strokePx / 2f
@@ -594,5 +820,17 @@ constructor(
                     )
                     .toString()
             }
+    }
+
+    companion object {
+        const val PRESS_SCALE = 0.955f
+        const val PRESS_DURATION_MS = 120L
+        const val REVEAL_DURATION_MS = 220L
+        const val BLOCKED_DURATION_MS = 300L
+        private const val TOGGLE_HOLD_MS = 350L
+
+        private val PRESS_INTERPOLATOR = PathInterpolator(0.2f, 0.8f, 0.2f, 1f)
+        private val REVEAL_INTERPOLATOR = PathInterpolator(0.3f, 0.7f, 0.2f, 1f)
+        private val BLOCKED_INTERPOLATOR = PathInterpolator(0.42f, 0f, 0.58f, 1f)
     }
 }
