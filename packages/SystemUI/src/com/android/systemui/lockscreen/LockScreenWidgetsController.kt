@@ -9,18 +9,29 @@ import android.content.Intent
 import android.database.ContentObserver
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionLegacyHelper
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.os.UserHandle
 import android.os.UserManager
 import android.os.Vibrator
 import android.provider.Settings
 import android.telephony.SubscriptionManager
+import android.view.KeyEvent
 import android.view.View
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.Observer
 import androidx.lifecycle.repeatOnLifecycle
+import com.android.internal.jank.InteractionJankMonitor
 import com.android.internal.util.android.OmniJawsClient
 import com.android.settingslib.satellite.SatelliteDialogUtils.TYPE_IS_BLUETOOTH
 import com.android.settingslib.satellite.SatelliteDialogUtils.mayStartSatelliteWarningDialog
+import com.android.systemui.animation.DialogCuj
 import com.android.systemui.animation.Expandable
 import com.android.systemui.bluetooth.ui.viewModel.BluetoothDetailsContentViewModel
 import com.android.systemui.dagger.SysUISingleton
@@ -33,6 +44,7 @@ import com.android.systemui.keyguard.shared.model.KeyguardState
 import com.android.systemui.keyguard.ui.viewmodel.KeyguardQuickAffordancesCombinedViewModel
 import com.android.systemui.keyguard.ui.viewmodel.KeyguardQuickAffordancesCombinedViewModelModule.Companion.LOCKSCREEN_INSTANCE
 import com.android.systemui.lifecycle.repeatWhenAttached
+import com.android.systemui.media.dialog.MediaOutputDialogManager
 import com.android.systemui.minmode.MinModeManager
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.plugins.FalsingManager
@@ -95,6 +107,7 @@ class LockScreenWidgetsController(
     private val indicationController: KeyguardIndicationController,
     private val internetDialogManager: InternetDialogManager,
     private val keyguardStateController: KeyguardStateController,
+    private val mediaOutputDialogManager: MediaOutputDialogManager,
     private val wifiRepository: WifiRepository,
     private val mobileConnectionsRepository: MobileConnectionsRepository,
     private val ringerModeTracker: RingerModeTracker,
@@ -130,6 +143,7 @@ class LockScreenWidgetsController(
         private val indicationController: KeyguardIndicationController,
         private val internetDialogManager: InternetDialogManager,
         private val keyguardStateController: KeyguardStateController,
+        private val mediaOutputDialogManager: MediaOutputDialogManager,
         private val wifiRepository: WifiRepository,
         private val mobileConnectionsRepository: MobileConnectionsRepository,
         private val ringerModeTracker: RingerModeTracker,
@@ -165,6 +179,7 @@ class LockScreenWidgetsController(
                 indicationController = indicationController,
                 internetDialogManager = internetDialogManager,
                 keyguardStateController = keyguardStateController,
+                mediaOutputDialogManager = mediaOutputDialogManager,
                 wifiRepository = wifiRepository,
                 mobileConnectionsRepository = mobileConnectionsRepository,
                 ringerModeTracker = ringerModeTracker,
@@ -201,8 +216,12 @@ class LockScreenWidgetsController(
         val hideAod: Boolean = true,
         val secure: Boolean = true,
         val nowBarEnabled: Boolean = true,
+        val nowBarMusicEnabled: Boolean = true,
         val nowBarAboveFingerprint: Boolean = false,
     ) {
+        val nowBarShowsMusic: Boolean
+            get() = nowBarEnabled && nowBarMusicEnabled
+
         val allSlots: List<String>
             get() = mainSlots + secondarySlots
 
@@ -215,7 +234,9 @@ class LockScreenWidgetsController(
                 }
             return allSlots
                 .take(limit)
-                .filter { it.isNotEmpty() && it != "none" && it != "media" }
+                .filter {
+                    it.isNotEmpty() && it != "none" && !(it == "media" && nowBarShowsMusic)
+                }
                 .toSet()
         }
 
@@ -228,6 +249,7 @@ class LockScreenWidgetsController(
                 position = position,
                 size = size,
                 nowBarEnabled = nowBarEnabled,
+                nowBarMusicEnabled = nowBarMusicEnabled,
                 nowBarAboveFingerprint = nowBarAboveFingerprint,
             )
     }
@@ -240,6 +262,7 @@ class LockScreenWidgetsController(
         val position: Int,
         val size: Int,
         val nowBarEnabled: Boolean,
+        val nowBarMusicEnabled: Boolean,
         val nowBarAboveFingerprint: Boolean,
     )
 
@@ -276,6 +299,11 @@ class LockScreenWidgetsController(
     private var dataSaverEnabled = false
     private var dndActive = false
     private var weatherSnapshot: WeatherSnapshot? = null
+    private var activeMediaController: MediaController? = null
+    private var mediaPlaying = false
+    private var mediaTitle: String? = null
+    private var mediaArtist: String? = null
+    private var mediaPackage: String? = null
     private var btClickJob: Job? = null
 
     fun setOnLayoutChangedListener(listener: (() -> Unit)?) {
@@ -417,6 +445,9 @@ class LockScreenWidgetsController(
                                     if ("weather" in spec.activeTypes) {
                                         launch { observeWeather() }
                                     }
+                                    if ("media" in spec.activeTypes) {
+                                        launch { observeMedia() }
+                                    }
                                 }
                             }
                     }
@@ -549,6 +580,13 @@ class LockScreenWidgetsController(
                 1,
                 UserHandle.USER_CURRENT,
             ) == 1
+        val nowBarMusicEnabled =
+            Settings.System.getIntForUser(
+                resolver,
+                NowBarSettings.KEY_MUSIC,
+                1,
+                UserHandle.USER_CURRENT,
+            ) == 1
         val nowBarAbove =
             Settings.System.getIntForUser(
                 resolver,
@@ -579,6 +617,7 @@ class LockScreenWidgetsController(
             hideAod = hideAod,
             secure = secure,
             nowBarEnabled = nowBarEnabled,
+            nowBarMusicEnabled = nowBarMusicEnabled,
             nowBarAboveFingerprint = nowBarAbove,
         )
     }
@@ -763,6 +802,97 @@ class LockScreenWidgetsController(
             }
     }
 
+    private suspend fun observeMedia() = coroutineScope {
+        val sessionManager = context.getSystemService(MediaSessionManager::class.java) ?: return@coroutineScope
+        val mainHandler = Handler(Looper.getMainLooper())
+        val controllers = ArrayList<MediaController>()
+
+        fun updateMediaSnapshot() {
+            val selected =
+                controllers.firstOrNull { it.playbackState?.isActive == true }
+                    ?: controllers.firstOrNull {
+                        it.playbackState?.state == PlaybackState.STATE_PAUSED
+                    }
+                    ?: controllers.firstOrNull { it.metadata != null }
+            activeMediaController = selected
+            mediaPlaying = selected?.playbackState?.isActive == true
+            mediaPackage = selected?.packageName
+            val meta = selected?.metadata
+            mediaTitle =
+                meta?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
+                    ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.takeIf {
+                        it.isNotBlank()
+                    }
+            mediaArtist =
+                meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
+                    ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.takeIf {
+                        it.isNotBlank()
+                    }
+                    ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.takeIf {
+                        it.isNotBlank()
+                    }
+            pushStateToView()
+        }
+
+        lateinit var mediaCallback: MediaController.Callback
+        fun replaceSessions(sessions: List<MediaController>) {
+            controllers.forEach { it.unregisterCallback(mediaCallback) }
+            controllers.clear()
+            controllers.addAll(sessions)
+            controllers.forEach { it.registerCallback(mediaCallback, mainHandler) }
+            updateMediaSnapshot()
+        }
+
+        mediaCallback =
+            object : MediaController.Callback() {
+                override fun onMetadataChanged(metadata: MediaMetadata?) {
+                    updateMediaSnapshot()
+                }
+
+                override fun onPlaybackStateChanged(state: PlaybackState?) {
+                    updateMediaSnapshot()
+                }
+
+                override fun onSessionDestroyed() {
+                    launch {
+                        val sessions =
+                            withContext(bgDispatcher) {
+                                try {
+                                    sessionManager.getActiveSessions(null)
+                                } catch (_: SecurityException) {
+                                    emptyList()
+                                }
+                            }
+                        replaceSessions(sessions)
+                    }
+                }
+            }
+
+        val sessionsListener =
+            MediaSessionManager.OnActiveSessionsChangedListener { sessions ->
+                replaceSessions(sessions ?: emptyList())
+            }
+
+        sessionManager.addOnActiveSessionsChangedListener(sessionsListener, null, mainHandler)
+        try {
+            val initial =
+                withContext(bgDispatcher) {
+                    try {
+                        sessionManager.getActiveSessions(null)
+                    } catch (_: SecurityException) {
+                        emptyList()
+                    }
+                }
+            replaceSessions(initial)
+            awaitCancellation()
+        } finally {
+            sessionManager.removeOnActiveSessionsChangedListener(sessionsListener)
+            controllers.forEach { it.unregisterCallback(mediaCallback) }
+            controllers.clear()
+            activeMediaController = null
+        }
+    }
+
     private suspend fun observeWeather() = coroutineScope {
         val client = OmniJawsClient.get()
         val refreshWeather: () -> Unit = {
@@ -939,6 +1069,24 @@ class LockScreenWidgetsController(
                 longClickable = true,
             )
 
+        if (!settings.nowBarShowsMusic) {
+            val defaultMediaLabel =
+                context.getString(
+                    if (mediaPlaying) R.string.controls_media_button_pause
+                    else R.string.controls_media_button_play
+                )
+            map["media"] =
+                WidgetTileState(
+                    type = "media",
+                    active = mediaPlaying,
+                    iconRes =
+                        if (mediaPlaying) R.drawable.ic_media_pause else R.drawable.ic_media_play,
+                    label = mediaTitle ?: defaultMediaLabel,
+                    stateText = mediaArtist.orEmpty(),
+                    longClickable = true,
+                )
+        }
+
         val weather = weatherSnapshot
         map["weather"] =
             WidgetTileState(
@@ -1103,6 +1251,43 @@ class LockScreenWidgetsController(
         activityStarter.postStartActivityDismissingKeyguard(intent, 0)
     }
 
+    private fun toggleMedia(slotIndex: Int) {
+        val controller = activeMediaController
+        val nextPlaying = !mediaPlaying
+        runBackground {
+            if (controller != null) {
+                if (nextPlaying) {
+                    controller.transportControls.play()
+                } else {
+                    controller.transportControls.pause()
+                }
+            } else {
+                val helper = MediaSessionLegacyHelper.getHelper(context) ?: return@runBackground
+                val now = SystemClock.uptimeMillis()
+                val keycode =
+                    if (nextPlaying) KeyEvent.KEYCODE_MEDIA_PLAY else KeyEvent.KEYCODE_MEDIA_PAUSE
+                val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keycode, 0)
+                helper.sendMediaButtonEvent(down, true)
+                helper.sendMediaButtonEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP), true)
+            }
+        }
+        boundView?.notifyTileToggled(slotIndex, "media", nextPlaying)
+    }
+
+    private fun showMediaOutputDialog(view: View) {
+        val pkg = mediaPackage?.takeIf { it.isNotEmpty() } ?: return
+        val controller =
+            Expandable.fromView(view)
+                .dialogTransitionController(
+                    cuj =
+                        DialogCuj(
+                            InteractionJankMonitor.CUJ_SHADE_DIALOG_OPEN,
+                            MediaOutputDialogManager.INTERACTION_JANK_TAG,
+                        )
+                )
+        mediaOutputDialogManager.createAndShowWithController(pkg, true, controller)
+    }
+
     override fun onTileClick(slotIndex: Int, type: String, view: View) {
         if (!canHandleTap(longTap = false)) return
         when (type) {
@@ -1168,6 +1353,7 @@ class LockScreenWidgetsController(
             "hotspot" ->
                 runConnectivityAction(slotIndex, type) { toggleHotspot(slotIndex) }
             "dnd" -> toggleDnd(slotIndex)
+            "media" -> toggleMedia(slotIndex)
             "timer" -> activityLauncherUtils.launchTimer()
             "calculator" -> activityLauncherUtils.launchCalculator()
             "weather" -> activityLauncherUtils.launchWeatherApp()
@@ -1212,6 +1398,10 @@ class LockScreenWidgetsController(
                 openDndSettings()
                 true
             }
+            "media" -> {
+                showMediaOutputDialog(view)
+                true
+            }
             else -> true
         }
     }
@@ -1237,6 +1427,7 @@ class LockScreenWidgetsController(
                 LockScreenWidgetsLayout.KEY_HIDE_AOD,
                 LockScreenWidgetsLayout.KEY_SECURE,
                 NowBarSettings.KEY_ENABLED,
+                NowBarSettings.KEY_MUSIC,
                 NowBarSettings.KEY_ABOVE_FINGERPRINT,
             )
 

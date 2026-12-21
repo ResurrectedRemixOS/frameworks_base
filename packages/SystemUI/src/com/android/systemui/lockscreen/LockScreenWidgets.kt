@@ -183,9 +183,10 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(co
 
         val mainSlots = settings.mainSlots
         val secondarySlots = settings.secondarySlots
-        val visibleMainCount = mainSlots.count { it.isNotEmpty() && it != "none" && it != "media" }
+        val visibleMainCount =
+            mainSlots.count { it.isNotEmpty() && it != "none" && lastStates.containsKey(it) }
         val visibleSecondaryCount =
-            secondarySlots.count { it.isNotEmpty() && it != "none" && it != "media" }
+            secondarySlots.count { it.isNotEmpty() && it != "none" && lastStates.containsKey(it) }
 
         for (i in mainViews.indices) {
             val fab = mainViews[i] ?: continue
@@ -201,7 +202,7 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(co
             fab.elevation = 0f
             applyTileLook(null, fab, tile, settings)
             fab.icon = tile.iconDrawable ?: context.getDrawable(tile.iconRes)
-            fab.text = tile.stateText.ifEmpty { tile.label }
+            fab.text = if (tile.type == "media") tile.label else tile.stateText.ifEmpty { tile.label }
             fab.setOnClickListener { actionHandler?.onTileClick(i, type, it) }
             fab.setOnLongClickListener {
                 if (tile.longClickable) {

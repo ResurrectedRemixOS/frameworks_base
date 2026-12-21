@@ -7,6 +7,7 @@ package com.android.systemui.lockscreen
 import android.content.Context
 import android.os.UserHandle
 import android.provider.Settings
+import com.android.systemui.rr.nowbar.NowBarSettings
 import kotlin.math.ceil
 import kotlin.math.min
 
@@ -124,11 +125,12 @@ object LockScreenWidgetsLayout {
                 LAYOUT_GRID -> 4
                 else -> 6
             }
+        val hideMedia = NowBarSettings.hidesLockscreenMedia(context)
         var pills = 0
         var circles = 0
         for (i in 0 until min(slotLimit, slots.size)) {
             val id = slots[i]
-            if (id.isEmpty() || id == "none") continue
+            if (id.isEmpty() || id == "none" || (id == "media" && hideMedia)) continue
             when (layout) {
                 LAYOUT_CIRCLES -> circles++
                 LAYOUT_PILLS_CIRCLES -> if (i < 2) pills++ else circles++
