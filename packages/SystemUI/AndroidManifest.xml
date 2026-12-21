@@ -275,6 +275,8 @@
 
     <!-- launcher apps -->
     <uses-permission android:name="android.permission.ACCESS_SHORTCUTS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 
     <!-- Permission to start Launcher's widget picker activity. -->
     <uses-permission android:name="android.permission.START_WIDGET_PICKER_ACTIVITY" />
