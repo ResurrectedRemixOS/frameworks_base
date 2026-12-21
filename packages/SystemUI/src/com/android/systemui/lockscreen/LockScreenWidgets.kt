@@ -90,7 +90,6 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
     private var dozeFadeAlpha = 1f
     private var effectiveAlpha = 1f
     private var blurActive = false
-    private var onBlurStateChangedListener: ((Boolean, Float) -> Unit)? = null
     private var onBurnInVisibilityChangedListener: ((Boolean) -> Unit)? = null
 
     init {
@@ -108,15 +107,6 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
     }
 
     fun isInteractiveAlpha(): Boolean = effectiveAlpha >= INTERACTIVE_ALPHA_THRESHOLD
-
-    fun isBlurActive(): Boolean = blurActive
-
-    fun getEffectiveAlpha(): Float = effectiveAlpha
-
-    fun setOnBlurStateChangedListener(listener: ((Boolean, Float) -> Unit)?) {
-        onBlurStateChangedListener = listener
-        listener?.invoke(blurActive && !isDozing && !isMinMode, effectiveAlpha)
-    }
 
     fun setOnBurnInVisibilityChangedListener(listener: ((Boolean) -> Unit)?) {
         onBurnInVisibilityChangedListener = listener
@@ -164,7 +154,6 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
         blurActive = active
         val allowBlur = blurActive && !isDozing && !isMinMode
         setEffectiveBlurAlpha(if (allowBlur) effectiveAlpha else 0f)
-        onBlurStateChangedListener?.invoke(allowBlur, effectiveAlpha)
         render()
     }
 
@@ -184,7 +173,6 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
         alpha = next
         val allowBlur = blurActive && !isDozing && !isMinMode
         setEffectiveBlurAlpha(if (allowBlur) next else 0f)
-        onBlurStateChangedListener?.invoke(allowBlur, effectiveAlpha)
     }
 
     override fun onAttachedToWindow() {
