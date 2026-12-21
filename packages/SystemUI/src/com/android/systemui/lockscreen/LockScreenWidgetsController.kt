@@ -626,7 +626,7 @@ class LockScreenWidgetsController(
             Settings.System.getIntForUser(
                 resolver,
                 LockScreenWidgetsLayout.KEY_SECURE,
-                1,
+                0,
                 UserHandle.USER_CURRENT,
             ) == 1
         val haptics =
