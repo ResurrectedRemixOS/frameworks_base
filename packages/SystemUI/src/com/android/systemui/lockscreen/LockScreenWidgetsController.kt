@@ -403,7 +403,7 @@ class LockScreenWidgetsController(
 
                     launch {
                         keyguardQuickAffordancesCombinedViewModel.transitionAlpha.collect { alpha ->
-                            view.setTransitionAlpha(alpha)
+                            view.setWidgetsTransitionAlpha(alpha)
                         }
                     }
 
@@ -734,7 +734,7 @@ class LockScreenWidgetsController(
         }
     }
 
-    private suspend fun observeTorch() = coroutineScope {
+    private suspend fun observeTorch(): Nothing = coroutineScope {
         val listener =
             object : FlashlightController.FlashlightListener {
                 override fun onFlashlightChanged(enabled: Boolean) {
@@ -807,7 +807,7 @@ class LockScreenWidgetsController(
             }
     }
 
-    private suspend fun observeBluetooth() = coroutineScope {
+    private suspend fun observeBluetooth(): Nothing = coroutineScope {
         val callback =
             object : BluetoothController.Callback {
                 override fun onBluetoothStateChange(enabled: Boolean) {
@@ -856,7 +856,7 @@ class LockScreenWidgetsController(
         }
     }
 
-    private suspend fun observeHotspot() = coroutineScope {
+    private suspend fun observeHotspot(): Nothing = coroutineScope {
         val callback =
             object : HotspotController.Callback {
                 override fun onHotspotChanged(enabled: Boolean, numDevices: Int) {
@@ -986,7 +986,7 @@ class LockScreenWidgetsController(
         }
     }
 
-    private suspend fun observeWeather() = coroutineScope {
+    private suspend fun observeWeather(): Nothing = coroutineScope {
         val client = OmniJawsClient.get()
         val refreshWeather: () -> Unit = {
             launch {

@@ -138,7 +138,7 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
         updateEffectiveAlpha()
     }
 
-    fun setTransitionAlpha(alpha: Float) {
+    fun setWidgetsTransitionAlpha(alpha: Float) {
         val clamped = alpha.coerceIn(0f, 1f)
         if (transitionAlpha == clamped) return
         transitionAlpha = clamped
