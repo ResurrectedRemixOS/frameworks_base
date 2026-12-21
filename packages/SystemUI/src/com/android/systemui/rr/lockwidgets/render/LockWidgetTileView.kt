@@ -18,26 +18,35 @@ import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Bundle
 import android.os.SystemClock
-import android.text.TextPaint
-import android.text.TextUtils
 import android.util.AttributeSet
-import android.util.TypedValue
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.animation.PathInterpolator
+import android.widget.Button
+import android.widget.SeekBar
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.internal.util.catalyxx.GlassSettings
+import com.android.systemui.rr.lockwidgets.render.LockWidgetPalette.Companion.blendArgb
+import com.android.systemui.rr.lockwidgets.render.LockWidgetPalette.Companion.withAlpha
+import com.android.systemui.rr.lockwidgets.render.TileInteractionListener.Companion.PART_BODY
+import com.android.systemui.rr.lockwidgets.render.TileInteractionListener.Companion.PART_ICON
+import com.android.systemui.rr.lockwidgets.render.TileInteractionListener.Companion.PART_NEXT
+import com.android.systemui.rr.lockwidgets.render.TileInteractionListener.Companion.PART_PLAY
+import com.android.systemui.rr.lockwidgets.render.TileInteractionListener.Companion.PART_PREVIOUS
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 open class LockWidgetTileView
@@ -51,8 +60,19 @@ constructor(
         private set
     var style: LockWidgetStyleConfig = LockWidgetStyleConfig()
         private set
-    var isPill: Boolean = true
-        private set
+    var levelListener: ((LockWidgetSpec, Float, Boolean) -> Unit)? = null
+    var partListener: ((LockWidgetSpec, Int) -> Unit)? = null
+
+    val isSlider: Boolean
+        get() = spec.content is LockWidgetContent.Slider
+
+    val touchedPart: Int
+        get() =
+            if (touchX < 0f) defaultPart()
+            else renderer.partAt(spec, touchX, touchY, width.toFloat(), height.toFloat(), isRtl)
+
+    private val isRtl: Boolean
+        get() = layoutDirection == LAYOUT_DIRECTION_RTL
 
     private var palette: LockWidgetPalette =
         LockWidgetPalette.resolve(context, LockWidgetsGeometry.TINT_MONET)
@@ -60,22 +80,15 @@ constructor(
     private val density = resources.displayMetrics.density
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
         }
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    private val labelPaint =
-        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.DEFAULT, 650, false)
-            letterSpacing = -0.01f
-        }
-    private val statePaint =
-        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.DEFAULT, 500, false)
-        }
+    private val renderer = LockWidgetContentRenderer(context)
+    private val ink = LockWidgetContentRenderer.Ink()
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private val surfaceShape =
         GradientDrawable().apply {
@@ -97,8 +110,20 @@ constructor(
 
     private val clipPath = Path()
     private val revealPath = Path()
-    private val drawRect = RectF()
-    private val strokeRect = RectF()
+    private val shapePath = Path()
+    private var radius = 0f
+    private var cut = 0f
+    private var doze = 0f
+    private var touchX = -1f
+    private var touchY = -1f
+    private var dragging = false
+    private var dragStartX = 0f
+    private var dragStartLevel = 0f
+    private var dragLevel = -1f
+    private val releaseLevel = Runnable {
+        dragLevel = -1f
+        invalidate()
+    }
 
     private var hasInitialBind = false
     private var targetRevealActive = false
@@ -107,18 +132,14 @@ constructor(
     private var pressAnimator: ValueAnimator? = null
     private var revealAnimator: ValueAnimator? = null
     private var blockedAnimator: ObjectAnimator? = null
+    private var swapAnimator: ValueAnimator? = null
+    private var swapProgress = 1f
 
     private var cachedShaderW = -1
     private var cachedShaderH = -1
     private var frostedRimShader: LinearGradient? = null
     private var liquidFallbackRimShader: LinearGradient? = null
     private var liquidFallbackSheenShader: LinearGradient? = null
-
-    private var cachedTextKeyLabel: String? = null
-    private var cachedTextKeyState: String? = null
-    private var cachedTextAvailWidth = -1f
-    private var ellipsizedLabel = ""
-    private var ellipsizedState = ""
 
     private var boundIconSource: Drawable? = null
     private var boundIconDrawable: Drawable? = null
@@ -131,23 +152,20 @@ constructor(
                     val w = view.width
                     val h = view.height
                     if (w > 0 && h > 0) {
-                        outline.setRoundRect(0, 0, w, h, min(w, h) / 2f)
+                        LockWidgetShapes.outline(outline, w, h, radius, cut, shapePath)
                     }
                 }
             }
         clipToOutline = true
-        updateTextMetrics()
     }
 
     fun bind(
         nextSpec: LockWidgetSpec,
         nextStyle: LockWidgetStyleConfig,
-        pillShape: Boolean,
     ) {
         if (
             !nextStyle.isAodOutline &&
                 nextSpec.active == targetRevealActive &&
-                pillShape == isPill &&
                 nextSpec == spec &&
                 nextStyle == style
         ) {
@@ -158,6 +176,7 @@ constructor(
         }
         val prevType = spec.type
         val prevAod = style.isAodOutline
+        val reshaped = style.shape != nextStyle.shape || spec.size != nextSpec.size
         val tintChanged = style.tint != nextStyle.tint
         if (boundIconSource !== nextSpec.icon) {
             boundIconSource = nextSpec.icon
@@ -166,7 +185,7 @@ constructor(
         }
         spec = nextSpec
         style = nextStyle
-        isPill = pillShape
+        if (reshaped) updateShape(width, height)
         if (tintChanged) {
             palette = LockWidgetPalette.resolve(context, nextStyle.tint)
         }
@@ -179,6 +198,7 @@ constructor(
             toggleHoldUntilMs = 0L
             targetRevealActive = nextSpec.active
             revealProgress = if (nextSpec.active) 1f else 0f
+            if (hasInitialBind && prevType != nextSpec.type && !prevAod) startSwapAnimation()
             hasInitialBind = nextSpec.visible
         } else if (nextSpec.active != targetRevealActive) {
             val now = SystemClock.uptimeMillis()
@@ -191,12 +211,9 @@ constructor(
         updateRippleAndElevation()
         syncBlurDrawable()
         contentDescription =
-            when {
-                nextSpec.label.isNotEmpty() && nextSpec.stateText.isNotEmpty() ->
-                    "${nextSpec.label}, ${nextSpec.stateText}"
-                nextSpec.label.isNotEmpty() -> nextSpec.label
-                else -> nextSpec.stateText
-            }
+            listOf(nextSpec.label, nextSpec.stateText, nextSpec.trailing)
+                .filter { it.isNotEmpty() }
+                .joinToString(", ")
         invalidate()
     }
 
@@ -213,12 +230,20 @@ constructor(
         blurDrawable?.alpha = (clamped * 255f).roundToInt()
     }
 
-    fun iconCenterX(viewWidth: Float = width.toFloat()): Float {
-        if (!isPill) return viewWidth / 2f
-        val sidePad = LockWidgetsGeometry.PILL_SIDE_PADDING_DP * density
-        val chipSize = LockWidgetsGeometry.pillChipSizeDp(style.size) * density
-        val offset = sidePad + chipSize / 2f
-        return if (layoutDirection == LAYOUT_DIRECTION_RTL) viewWidth - offset else offset
+    fun setDozeAmount(amount: Float) {
+        val clamped = amount.coerceIn(0f, 1f)
+        if (doze == clamped) return
+        doze = clamped
+        updateRippleAndElevation()
+        invalidate()
+    }
+
+    private fun iconCenterX(viewWidth: Float): Float {
+        if (spec.size == LockWidgetBoard.CIRCLE) return viewWidth / 2f
+        val offset =
+            (LockWidgetContentRenderer.PAD_DP +
+                LockWidgetsGeometry.pillChipSizeDp(style.size) / 2f) * density
+        return if (isRtl) viewWidth - offset else offset
     }
 
     fun animateToggle(newActive: Boolean) {
@@ -273,6 +298,11 @@ constructor(
         revealAnimator = null
         blockedAnimator?.cancel()
         blockedAnimator = null
+        swapAnimator?.cancel()
+        swapAnimator = null
+        swapProgress = 1f
+        removeCallbacks(releaseLevel)
+        dragLevel = -1f
         toggleHoldUntilMs = 0L
         scaleX = 1f
         scaleY = 1f
@@ -326,6 +356,32 @@ constructor(
             }
     }
 
+    private fun startSwapAnimation() {
+        swapAnimator?.cancel()
+        swapAnimator = null
+        swapProgress = 1f
+        if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow || !isShown) return
+        swapAnimator =
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = SWAP_DURATION_MS
+                interpolator = REVEAL_INTERPOLATOR
+                addUpdateListener { anim ->
+                    swapProgress = anim.animatedValue as Float
+                    invalidate()
+                }
+                addListener(
+                    object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (swapAnimator === animation) swapAnimator = null
+                            swapProgress = 1f
+                            invalidate()
+                        }
+                    }
+                )
+                start()
+            }
+    }
+
     private fun animatePressState(pressed: Boolean) {
         val target = if (pressed && !style.isAodOutline && isClickable) PRESS_SCALE else 1f
         pressAnimator?.cancel()
@@ -366,6 +422,134 @@ constructor(
             }
     }
 
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touchX = event.x
+                touchY = event.y
+                dragging = false
+            }
+            MotionEvent.ACTION_MOVE ->
+                if (dragging) {
+                    dragTo(event.x, false)
+                    return true
+                } else if (isSlider && isClickable) {
+                    val dx = event.x - touchX
+                    if (abs(dx) > touchSlop && abs(dx) > abs(event.y - touchY)) {
+                        startDrag(event)
+                        return true
+                    }
+                }
+            MotionEvent.ACTION_UP ->
+                if (dragging) {
+                    dragTo(event.x, true)
+                    dragging = false
+                    return true
+                }
+            MotionEvent.ACTION_CANCEL ->
+                if (dragging) {
+                    dragTo(event.x, true)
+                    dragging = false
+                    return true
+                }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun startDrag(event: MotionEvent) {
+        val content = spec.content as? LockWidgetContent.Slider ?: return
+        parent?.requestDisallowInterceptTouchEvent(true)
+        val cancel = MotionEvent.obtain(event)
+        cancel.action = MotionEvent.ACTION_CANCEL
+        super.onTouchEvent(cancel)
+        cancel.recycle()
+        removeCallbacks(releaseLevel)
+        dragging = true
+        dragStartX = event.x
+        dragStartLevel =
+            if (spec.size == LockWidgetBoard.WIDE || spec.active) content.fraction else 0f
+        dragTo(event.x, false)
+    }
+
+    private fun dragTo(x: Float, done: Boolean) {
+        val dx = if (isRtl) dragStartX - x else x - dragStartX
+        val next = (dragStartLevel + dx / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val changed = next != dragLevel
+        dragLevel = next
+        if (changed || done) levelListener?.invoke(spec, next, done)
+        if (done) postDelayed(releaseLevel, LEVEL_HOLD_MS)
+        invalidate()
+    }
+
+    private fun defaultPart(): Int =
+        when (val content = spec.content) {
+            is LockWidgetContent.Music -> PART_PLAY
+            is LockWidgetContent.Slider -> PART_ICON
+            is LockWidgetContent.Segments -> (content.selected + 1) % content.iconKeys.size
+            else -> PART_BODY
+        }
+
+    private fun partLabels(): List<Pair<Int, String>> =
+        when (val content = spec.content) {
+            is LockWidgetContent.Segments ->
+                content.labels.mapIndexedNotNull { i, label ->
+                    if (i == content.selected) null else i to label
+                }
+            is LockWidgetContent.Music ->
+                listOf(PART_PREVIOUS, PART_PLAY, PART_NEXT).zip(content.labels)
+            else -> emptyList()
+        }
+
+    override fun getAccessibilityClassName(): CharSequence =
+        if (isSlider) SeekBar::class.java.name else Button::class.java.name
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        if (!isClickable) return
+        val content = spec.content
+        if (content is LockWidgetContent.Slider) {
+            info.rangeInfo =
+                AccessibilityNodeInfo.RangeInfo(
+                    AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_PERCENT,
+                    0f,
+                    100f,
+                    content.fraction * 100f,
+                )
+            info.addAction(AccessibilityAction.ACTION_SET_PROGRESS)
+            info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
+            info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        }
+        for ((part, label) in partLabels()) {
+            info.addAction(AccessibilityAction(PART_ACTION + part, label))
+        }
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        val content = spec.content
+        if (content is LockWidgetContent.Slider && isClickable) {
+            val next =
+                when (action) {
+                    AccessibilityAction.ACTION_SET_PROGRESS.id ->
+                        (arguments?.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)
+                            ?: return false) / 100f
+                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> content.fraction + LEVEL_STEP
+                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> content.fraction - LEVEL_STEP
+                    else -> -1f
+                }
+            if (action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD || next >= 0f) {
+                levelListener?.invoke(spec, next.coerceIn(0f, 1f), true)
+                return true
+            }
+        }
+        val part = partLabels().firstOrNull { PART_ACTION + it.first == action }?.first
+        if (part != null && isClickable) {
+            partListener?.invoke(spec, part)
+            return true
+        }
+        if (action == AccessibilityNodeInfo.ACTION_CLICK) touchX = -1f
+        return super.performAccessibilityAction(action, arguments)
+    }
+
     override fun setPressed(pressed: Boolean) {
         val changed = isPressed != pressed
         super.setPressed(pressed)
@@ -401,12 +585,7 @@ constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val radius = min(w, h) / 2f
-        surfaceShape.cornerRadius = radius
-        rippleMask.cornerRadius = radius
-        blurDrawable?.setCornerRadius(radius)
-        invalidateOutline()
-        cachedTextAvailWidth = -1f
+        updateShape(w, h)
         if (w != cachedShaderW || h != cachedShaderH) {
             cachedShaderW = w
             cachedShaderH = h
@@ -414,31 +593,40 @@ constructor(
         }
     }
 
-    private fun updateTextMetrics() {
-        val dm = resources.displayMetrics
-        labelPaint.textSize =
-            TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP,
-                LockWidgetsGeometry.LABEL_TEXT_SP,
-                dm,
-            )
-        statePaint.textSize =
-            TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP,
-                LockWidgetsGeometry.STATE_TEXT_SP,
-                dm,
-            )
+    private fun updateShape(w: Int, h: Int) {
+        cut =
+            if (style.shape == LockWidgetsGeometry.SHAPE_CUT) {
+                LockWidgetShapes.cutDp(spec.size) * density
+            } else {
+                0f
+            }
+        radius =
+            LockWidgetShapes.radiusDp(style.shape, spec.size, w / density, h / density) * density
+        surfaceShape.cornerRadius = radius
+        rippleMask.cornerRadius = radius
+        blurDrawable?.let(::shapeBlur)
+        invalidateOutline()
+    }
+
+    private fun shapeBlur(blur: BackgroundBlurDrawable) {
+        if (cut > 0f) {
+            val r = LockWidgetShapes.blurCutRadius(cut)
+            blur.setCornerRadius(r, 0f, 0f, r)
+        } else {
+            blur.setCornerRadius(radius)
+        }
     }
 
     private fun updateRippleAndElevation() {
-        val showRipple = !style.isAodOutline
+        val showRipple = !style.isAodOutline && doze == 0f
         val nextRippleColor = if (showRipple) palette.rippleColor else Color.TRANSPARENT
         if (lastAppliedRippleColor != nextRippleColor && !isPressed) {
             lastAppliedRippleColor = nextRippleColor
             rippleDrawable.setColor(ColorStateList.valueOf(nextRippleColor))
         }
         val targetElevation =
-            if (style.isAodOutline || style.previewGlassFallback) 0f else 4f * density
+            if (style.isAodOutline || style.previewGlassFallback) 0f
+            else 4f * density * (1f - doze)
         if (elevation != targetElevation) {
             elevation = targetElevation
             outlineAmbientShadowColor = 0x33000000
@@ -468,17 +656,10 @@ constructor(
                 return
             }
             blur = vri.createBackgroundBlurDrawable() ?: return
-            val radius = min(width, height) / 2f
-            if (radius > 0f) {
-                blur.setCornerRadius(radius)
-            }
             blurDrawable = blur
             background = LayerDrawable(arrayOf(blur, rippleDrawable))
         }
-        val radius = min(width, height) / 2f
-        if (radius > 0f) {
-            blur.setCornerRadius(radius)
-        }
+        shapeBlur(blur)
         blur.setBlurRadius(style.blurRadiusPx)
         blur.setGlass(style.glassLook)
         blur.alpha = (effectiveBlurAlpha * 255f).roundToInt()
@@ -537,301 +718,143 @@ constructor(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        val radius = min(w, h) / 2f
-        drawRect.set(0f, 0f, w, h)
-
-        val needsCanvasClip = !canvas.isHardwareAccelerated
-        val rootSave = if (needsCanvasClip) {
-            val s = canvas.save()
+        val save = if (canvas.isHardwareAccelerated) -1 else canvas.save()
+        if (save >= 0) {
             clipPath.rewind()
-            clipPath.addRoundRect(drawRect, radius, radius, Path.Direction.CW)
+            if (cut > 0f) {
+                LockWidgetShapes.cutPath(clipPath, 0f, 0f, w, h, cut)
+            } else {
+                clipPath.addRoundRect(0f, 0f, w, h, radius, radius, Path.Direction.CW)
+            }
             canvas.clipPath(clipPath)
-            s
-        } else {
-            -1
         }
-
-        if (style.isAodOutline) {
-            drawAodOutline(canvas, w, h, radius)
-        } else {
-            drawInteractiveTile(canvas, w, h, radius)
-        }
-
-        if (style.selectedSlotIndex >= 0 && style.selectedSlotIndex == spec.slotIndex) {
-            val selStroke = 2.2f * density
-            val half = selStroke / 2f
-            strokeRect.set(half, half, w - half, h - half)
-            strokePaint.shader = null
-            strokePaint.strokeWidth = selStroke
-            strokePaint.color = Color.WHITE
-            canvas.drawRoundRect(strokeRect, radius - half, radius - half, strokePaint)
-        }
-
-        if (rootSave >= 0) {
-            canvas.restoreToCount(rootSave)
-        }
+        drawTile(canvas, w, h, if (style.isAodOutline) 1f else doze)
+        if (save >= 0) canvas.restoreToCount(save)
     }
 
-    private fun drawAodOutline(canvas: Canvas, w: Float, h: Float, radius: Float) {
-        val contentColor =
-            if (spec.active) {
-                LockWidgetPalette.AOD_ACTIVE_CONTENT
-            } else {
-                LockWidgetPalette.AOD_INACTIVE_CONTENT
-            }
-        drawTileContent(
-            canvas = canvas,
-            w = w,
-            h = h,
-            contentColor = contentColor,
-            drawChip = false,
-            forceMonochromeIcon = true,
-        )
-        val strokePx = LockWidgetsGeometry.AOD_STROKE_DP * density
-        val half = strokePx / 2f
-        strokeRect.set(half, half, w - half, h - half)
-        strokePaint.shader = null
-        strokePaint.strokeWidth = strokePx
-        strokePaint.color =
-            if (spec.active) {
-                LockWidgetPalette.AOD_ACTIVE_STROKE
-            } else {
-                LockWidgetPalette.AOD_INACTIVE_STROKE
-            }
-        canvas.drawRoundRect(strokeRect, radius - half, radius - half, strokePaint)
-    }
-
-    private fun drawInteractiveTile(canvas: Canvas, w: Float, h: Float, radius: Float) {
-        val effMaterial = style.effectiveMaterial
-        val clampedOpacity = style.opacity.coerceIn(20, 100) / 100f
-
-        when (effMaterial) {
-            GlassSettings.MATERIAL_SOLID -> {
-                bodyPaint.color = palette.solidBody
-                canvas.drawRoundRect(drawRect, radius, radius, bodyPaint)
-            }
-            GlassSettings.MATERIAL_LIQUID -> {
-                bodyPaint.color = LockWidgetPalette.withAlpha(palette.glassBody, clampedOpacity * 0.34f)
-                canvas.drawRoundRect(drawRect, radius, radius, bodyPaint)
-                if (!style.surfaceBlurEnabled && liquidFallbackSheenShader != null) {
-                    sheenPaint.shader = liquidFallbackSheenShader
-                    canvas.drawRoundRect(drawRect, radius, radius, sheenPaint)
+    private fun drawTile(canvas: Canvas, w: Float, h: Float, aod: Float) {
+        val lit = 1f - aod
+        val material = style.effectiveMaterial
+        val opacity = style.opacity.coerceIn(20, 100) / 100f
+        if (lit > 0f) {
+            bodyPaint.color =
+                when (material) {
+                    GlassSettings.MATERIAL_SOLID -> withAlpha(palette.solidBody, lit)
+                    GlassSettings.MATERIAL_LIQUID ->
+                        withAlpha(palette.glassBody, opacity * 0.34f * lit)
+                    else -> withAlpha(palette.glassBody, opacity * 0.78f * lit)
                 }
-            }
-            else -> {
-                bodyPaint.color = LockWidgetPalette.withAlpha(palette.glassBody, clampedOpacity * 0.78f)
-                canvas.drawRoundRect(drawRect, radius, radius, bodyPaint)
+            shape(canvas, w, h, 0f, bodyPaint)
+            if (material == GlassSettings.MATERIAL_LIQUID && !style.surfaceBlurEnabled) {
+                sheenPaint.shader = liquidFallbackSheenShader
+                sheenPaint.alpha = (255f * lit).roundToInt()
+                shape(canvas, w, h, 0f, sheenPaint)
             }
         }
 
-        val fillAlpha =
-            when (effMaterial) {
-                GlassSettings.MATERIAL_FROSTED -> 0.94f
-                GlassSettings.MATERIAL_LIQUID -> 0.84f
-                else -> 1.0f
+        val contentAlpha = if (spec.available) 1f else UNAVAILABLE_ALPHA
+        val rest =
+            ink.set(
+                withAlpha(
+                    blendArgb(palette.inactiveContent, LockWidgetPalette.AOD_CONTENT, aod),
+                    contentAlpha,
+                ),
+                blendArgb(palette.activeFill, LockWidgetPalette.AOD_ACCENT, aod),
+                palette.activeContent,
+                lit,
+            )
+        val progress = if (isSlider) 0f else revealProgress.coerceIn(0f, 1f) * lit
+        val layer =
+            if (swapProgress < 1f) {
+                canvas.saveLayerAlpha(0f, 0f, w, h, (swapProgress * 255f).roundToInt())
+            } else {
+                -1
             }
-        fillPaint.color = LockWidgetPalette.withAlpha(palette.activeFill, fillAlpha)
-
-        val progress = revealProgress.coerceIn(0f, 1f)
-        if (progress <= 0f) {
-            drawTileContent(
-                canvas = canvas,
-                w = w,
-                h = h,
-                contentColor = palette.inactiveContent,
-                drawChip = isPill,
-                forceMonochromeIcon = false,
-            )
-        } else if (progress >= 1f) {
-            canvas.drawRoundRect(drawRect, radius, radius, fillPaint)
-            drawTileContent(
-                canvas = canvas,
-                w = w,
-                h = h,
-                contentColor = palette.activeContent,
-                drawChip = isPill,
-                forceMonochromeIcon = false,
-            )
-        } else {
-            drawTileContent(
-                canvas = canvas,
-                w = w,
-                h = h,
-                contentColor = palette.inactiveContent,
-                drawChip = isPill,
-                forceMonochromeIcon = false,
-            )
-            val cx = iconCenterX(w)
-            val cy = h / 2f
-            val maxRadius = hypot(max(cx, w - cx), max(cy, h - cy))
-            val currentRadius = maxRadius * progress
+        if (progress < 1f) content(canvas, w, h, rest)
+        if (progress > 0f) {
             val save = canvas.save()
-            revealPath.rewind()
-            revealPath.addCircle(cx, cy, currentRadius, Path.Direction.CW)
-            canvas.clipPath(revealPath)
-            canvas.drawRoundRect(drawRect, radius, radius, fillPaint)
-            drawTileContent(
-                canvas = canvas,
-                w = w,
-                h = h,
-                contentColor = palette.activeContent,
-                drawChip = isPill,
-                forceMonochromeIcon = false,
+            if (progress < 1f) {
+                val cx = iconCenterX(w)
+                val reach = hypot(max(cx, w - cx), h / 2f)
+                revealPath.rewind()
+                revealPath.addCircle(cx, h / 2f, reach * progress, Path.Direction.CW)
+                canvas.clipPath(revealPath)
+            }
+            fillPaint.color =
+                withAlpha(
+                    palette.activeFill,
+                    when (material) {
+                        GlassSettings.MATERIAL_FROSTED -> 0.94f
+                        GlassSettings.MATERIAL_LIQUID -> 0.84f
+                        else -> 1f
+                    },
+                )
+            shape(canvas, w, h, 0f, fillPaint)
+            content(
+                canvas,
+                w,
+                h,
+                ink.set(
+                    withAlpha(palette.activeContent, contentAlpha),
+                    palette.activeContent,
+                    palette.activeFill,
+                    1f,
+                ),
             )
             canvas.restoreToCount(save)
         }
+        if (layer >= 0) canvas.restoreToCount(layer)
 
-        val strokePx = LockWidgetsGeometry.GLASS_STROKE_DP * density
-        val half = strokePx / 2f
-        strokeRect.set(half, half, w - half, h - half)
-        strokePaint.strokeWidth = strokePx
-        when (effMaterial) {
+        if (lit > 0f) drawRim(canvas, w, h, material, lit)
+        if (aod > 0f) {
+            strokePaint.shader = null
+            strokePaint.color =
+                withAlpha(
+                    LockWidgetPalette.AOD_STROKE,
+                    Color.alpha(LockWidgetPalette.AOD_STROKE) / 255f * aod,
+                )
+            stroke(canvas, w, h, LockWidgetsGeometry.AOD_STROKE_DP)
+        }
+    }
+
+    private fun drawRim(canvas: Canvas, w: Float, h: Float, material: Int, lit: Float) {
+        when (material) {
             GlassSettings.MATERIAL_SOLID -> {
                 strokePaint.shader = null
-                strokePaint.color = 0x14FFFFFF
-                canvas.drawRoundRect(strokeRect, radius - half, radius - half, strokePaint)
+                strokePaint.color = withAlpha(Color.WHITE, 0.08f * lit)
             }
             GlassSettings.MATERIAL_FROSTED -> {
-                strokePaint.color = Color.WHITE
                 strokePaint.shader = frostedRimShader
-                canvas.drawRoundRect(strokeRect, radius - half, radius - half, strokePaint)
-                strokePaint.shader = null
+                strokePaint.color = withAlpha(Color.WHITE, lit)
             }
-            GlassSettings.MATERIAL_LIQUID -> {
-                if (!style.surfaceBlurEnabled) {
-                    strokePaint.color = Color.WHITE
-                    strokePaint.shader = liquidFallbackRimShader
-                    canvas.drawRoundRect(strokeRect, radius - half, radius - half, strokePaint)
-                    strokePaint.shader = null
-                }
+            else -> {
+                if (style.surfaceBlurEnabled && cut == 0f) return
+                strokePaint.shader = liquidFallbackRimShader
+                strokePaint.color = withAlpha(Color.WHITE, lit)
             }
         }
+        stroke(canvas, w, h, LockWidgetsGeometry.GLASS_STROKE_DP)
+        strokePaint.shader = null
     }
 
-    private fun drawTileContent(
-        canvas: Canvas,
-        w: Float,
-        h: Float,
-        contentColor: Int,
-        drawChip: Boolean,
-        forceMonochromeIcon: Boolean,
-    ) {
-        val cy = h / 2f
-        if (!isPill) {
-            val glyphPx = LockWidgetsGeometry.circleGlyphSizeDp(style.size) * density
-            drawGlyph(canvas, w / 2f, cy, glyphPx, contentColor, forceMonochromeIcon)
-            return
-        }
-
-        val sidePad = LockWidgetsGeometry.PILL_SIDE_PADDING_DP * density
-        val gap = LockWidgetsGeometry.PILL_CONTENT_GAP_DP * density
-        val chipSize = LockWidgetsGeometry.pillChipSizeDp(style.size) * density
-        val glyphPx = LockWidgetsGeometry.pillGlyphSizeDp(style.size) * density
-        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
-        val chipCx = if (rtl) w - sidePad - chipSize / 2f else sidePad + chipSize / 2f
-
-        if (drawChip) {
-            chipPaint.color = LockWidgetPalette.withAlpha(contentColor, 0.13f)
-            canvas.drawCircle(chipCx, cy, chipSize / 2f, chipPaint)
-        }
-        drawGlyph(canvas, chipCx, cy, glyphPx, contentColor, forceMonochromeIcon)
-
-        val textStart = if (rtl) sidePad else sidePad + chipSize + gap
-        val textEnd = if (rtl) w - sidePad - chipSize - gap else w - sidePad
-        val avail = (textEnd - textStart).coerceAtLeast(0f)
-        if (avail <= 1f) return
-
-        ensureEllipsizedText(avail)
-        if (ellipsizedLabel.isEmpty() && ellipsizedState.isEmpty()) return
-
-        labelPaint.color = contentColor
-        val labelAscent = labelPaint.ascent()
-        val labelDescent = labelPaint.descent()
-        val labelHeight = labelDescent - labelAscent
-
-        if (ellipsizedState.isEmpty()) {
-            val baseline = cy - (labelAscent + labelDescent) / 2f
-            val x = if (rtl) textEnd - labelPaint.measureText(ellipsizedLabel) else textStart
-            canvas.drawText(ellipsizedLabel, x, baseline, labelPaint)
-            return
-        }
-
-        statePaint.color =
-            LockWidgetPalette.withAlpha(
-                contentColor,
-                (Color.alpha(contentColor) / 255f) * 0.84f,
-            )
-        val stateAscent = statePaint.ascent()
-        val stateDescent = statePaint.descent()
-        val stateHeight = stateDescent - stateAscent
-        val lineGap = 1f * density
-        val totalHeight = labelHeight + lineGap + stateHeight
-        val topY = cy - totalHeight / 2f
-
-        val labelBaseline = topY - labelAscent
-        val stateBaseline = topY + labelHeight + lineGap - stateAscent
-        val labelX = if (rtl) textEnd - labelPaint.measureText(ellipsizedLabel) else textStart
-        val stateX = if (rtl) textEnd - statePaint.measureText(ellipsizedState) else textStart
-        canvas.drawText(ellipsizedLabel, labelX, labelBaseline, labelPaint)
-        canvas.drawText(ellipsizedState, stateX, stateBaseline, statePaint)
+    private fun stroke(canvas: Canvas, w: Float, h: Float, widthDp: Float) {
+        strokePaint.strokeWidth = widthDp * density
+        shape(canvas, w, h, widthDp * density / 2f, strokePaint)
     }
 
-    private fun drawGlyph(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        sizePx: Float,
-        color: Int,
-        forceMonochrome: Boolean,
-    ) {
-        val d = boundIconDrawable
-        if (d != null) {
-            val half = (sizePx / 2f).roundToInt()
-            val ix = cx.roundToInt()
-            val iy = cy.roundToInt()
-            d.setBounds(ix - half, iy - half, ix + half, iy + half)
-            if (spec.preserveIconColor && !forceMonochrome) {
-                d.setTintList(null)
-            } else {
-                d.setTint(color)
-            }
-            d.alpha = Color.alpha(color)
-            d.draw(canvas)
-        } else {
-            LockWidgetIcons.draw(canvas, spec.iconKey, cx, cy, sizePx, color)
-        }
-    }
+    private fun shape(canvas: Canvas, w: Float, h: Float, inset: Float, paint: Paint) =
+        LockWidgetShapes.draw(canvas, w, h, radius, cut, inset, paint, shapePath)
 
-    private fun ensureEllipsizedText(availWidth: Float) {
-        if (
-            cachedTextAvailWidth == availWidth &&
-                cachedTextKeyLabel == spec.label &&
-                cachedTextKeyState == spec.stateText
-        ) {
-            return
-        }
-        cachedTextAvailWidth = availWidth
-        cachedTextKeyLabel = spec.label
-        cachedTextKeyState = spec.stateText
-        ellipsizedLabel =
-            if (spec.label.isEmpty()) {
-                ""
-            } else {
-                TextUtils.ellipsize(spec.label, labelPaint, availWidth, TextUtils.TruncateAt.END)
-                    .toString()
+    private fun content(canvas: Canvas, w: Float, h: Float, ink: LockWidgetContentRenderer.Ink) {
+        val slider = spec.content as? LockWidgetContent.Slider
+        val level =
+            when {
+                slider == null -> -1f
+                dragLevel >= 0f -> dragLevel
+                spec.size == LockWidgetBoard.WIDE -> slider.fraction
+                else -> slider.fraction * revealProgress
             }
-        ellipsizedState =
-            if (spec.stateText.isEmpty()) {
-                ""
-            } else {
-                TextUtils.ellipsize(
-                        spec.stateText,
-                        statePaint,
-                        availWidth,
-                        TextUtils.TruncateAt.END,
-                    )
-                    .toString()
-            }
+        renderer.draw(canvas, spec, style, w, h, isRtl, ink, boundIconDrawable, level)
     }
 
     companion object {
@@ -839,7 +862,12 @@ constructor(
         const val PRESS_DURATION_MS = 120L
         const val REVEAL_DURATION_MS = 220L
         const val BLOCKED_DURATION_MS = 300L
+        private const val SWAP_DURATION_MS = 240L
         private const val TOGGLE_HOLD_MS = 350L
+        private const val LEVEL_HOLD_MS = 500L
+        private const val LEVEL_STEP = 0.05f
+        private const val UNAVAILABLE_ALPHA = 0.38f
+        private const val PART_ACTION = 0x02000100
 
         private val PRESS_INTERPOLATOR = PathInterpolator(0.2f, 0.8f, 0.2f, 1f)
         private val REVEAL_INTERPOLATOR = PathInterpolator(0.3f, 0.7f, 0.2f, 1f)

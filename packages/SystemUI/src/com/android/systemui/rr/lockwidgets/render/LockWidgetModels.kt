@@ -5,6 +5,7 @@
 package com.android.systemui.rr.lockwidgets.render
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.view.View
@@ -12,22 +13,72 @@ import com.android.internal.util.catalyxx.GlassLook
 import com.android.internal.util.catalyxx.GlassSettings
 import kotlin.math.roundToInt
 
+sealed interface LockWidgetContent {
+    data object Plain : LockWidgetContent
+
+    data class Ring(
+        val fraction: Float,
+        val center: String = "",
+        val value: String = "",
+        val unit: String = "",
+        val side: List<String> = emptyList(),
+    ) : LockWidgetContent
+
+    data class Stat(val value: String, val unit: String = "") : LockWidgetContent
+
+    data class Headline(val value: String) : LockWidgetContent
+
+    data class Arc(val fraction: Float) : LockWidgetContent
+
+    data object Agenda : LockWidgetContent
+
+    data class Device(
+        val iconKey: String,
+        val fraction: Float,
+        val value: String,
+        val label: String,
+    )
+
+    data class Devices(val items: List<Device>) : LockWidgetContent
+
+    data class Hour(val time: String, val iconKey: String, val value: String)
+
+    data class Forecast(val hours: List<Hour>) : LockWidgetContent
+
+    data class Slider(val fraction: Float) : LockWidgetContent
+
+    data class Segments(val iconKeys: List<String>, val labels: List<String>, val selected: Int) :
+        LockWidgetContent
+
+    data class Music(
+        val art: Bitmap?,
+        val playing: Boolean,
+        val labels: List<String> = emptyList(),
+    ) : LockWidgetContent
+}
+
 data class LockWidgetSpec(
     val slotIndex: Int,
     val type: String,
+    val key: String = type,
+    val page: Int = 0,
+    val size: Int = LockWidgetBoard.PILL,
     val label: String = "",
     val stateText: String = "",
+    val trailing: String = "",
     val active: Boolean = false,
+    val available: Boolean = true,
     val icon: Drawable? = null,
     val iconKey: String = type,
     val preserveIconColor: Boolean = false,
-    val longClickable: Boolean = false,
+    val info: Boolean = false,
+    val content: LockWidgetContent = LockWidgetContent.Plain,
     val visible: Boolean = type.isNotEmpty() && type != "none",
 )
 
 data class LockWidgetStyleConfig(
-    val layout: Int = LockWidgetsGeometry.LAYOUT_PILLS_CIRCLES,
     val size: Int = LockWidgetsGeometry.SIZE_M,
+    val shape: Int = LockWidgetsGeometry.SHAPE_PILL,
     val tint: Int = LockWidgetsGeometry.TINT_MONET,
     val opacity: Int = 60,
     val material: Int = GlassSettings.MATERIAL_FROSTED,
@@ -36,7 +87,6 @@ data class LockWidgetStyleConfig(
     val blurRadiusPx: Int = 0,
     val glassLook: GlassLook? = null,
     val previewGlassFallback: Boolean = false,
-    val selectedSlotIndex: Int = -1,
 ) {
     val effectiveMaterial: Int
         get() =
@@ -49,8 +99,19 @@ data class LockWidgetStyleConfig(
 }
 
 interface TileInteractionListener {
-    fun onTileClick(slotIndex: Int, type: String, view: View)
-    fun onTileLongClick(slotIndex: Int, type: String, view: View): Boolean = false
+    fun onTileClick(spec: LockWidgetSpec, part: Int, view: View)
+
+    fun onTileLongClick(spec: LockWidgetSpec, view: View): Boolean = false
+
+    fun onTileLevel(spec: LockWidgetSpec, level: Float, done: Boolean) {}
+
+    companion object {
+        const val PART_BODY = 0
+        const val PART_ICON = 1
+        const val PART_PREVIOUS = 1
+        const val PART_PLAY = 2
+        const val PART_NEXT = 3
+    }
 }
 
 data class LockWidgetPalette(
@@ -62,10 +123,9 @@ data class LockWidgetPalette(
     val rippleColor: Int,
 ) {
     companion object {
-        const val AOD_ACTIVE_CONTENT = 0xFFE6DDDF.toInt()
-        const val AOD_INACTIVE_CONTENT = 0xFF958B8E.toInt()
-        const val AOD_ACTIVE_STROKE = 0x8FFFFFFF.toInt()
-        const val AOD_INACTIVE_STROKE = 0x3DFFFFFF
+        const val AOD_CONTENT = 0xFFE6DDDF.toInt()
+        const val AOD_ACCENT = 0x9EFFFFFF.toInt()
+        const val AOD_STROKE = 0x4DFFFFFF
 
         private const val NEUTRAL_ACTIVE_FILL = 0xFFF6F1F2.toInt()
         private const val NEUTRAL_ACTIVE_CONTENT = 0xFF1B1517.toInt()

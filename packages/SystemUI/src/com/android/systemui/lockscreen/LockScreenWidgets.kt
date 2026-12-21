@@ -6,9 +6,7 @@ package com.android.systemui.lockscreen
 
 import android.content.Context
 import android.graphics.Color
-import android.graphics.drawable.Drawable
 import android.util.AttributeSet
-import android.util.SparseArray
 import android.view.View
 import com.android.internal.util.catalyxx.GlassSettings
 import com.android.systemui.animation.LaunchableView
@@ -18,20 +16,7 @@ import com.android.systemui.res.R
 import com.android.systemui.rr.lockwidgets.render.LockWidgetSpec
 import com.android.systemui.rr.lockwidgets.render.LockWidgetStyleConfig
 import com.android.systemui.rr.lockwidgets.render.LockWidgetTileView
-import com.android.systemui.rr.lockwidgets.render.LockWidgetsGeometry
 import com.android.systemui.rr.lockwidgets.render.LockWidgetsRowView
-import com.android.systemui.rr.lockwidgets.render.TileInteractionListener
-
-data class WidgetTileState(
-    val type: String,
-    val active: Boolean,
-    val iconRes: Int,
-    val iconDrawable: Drawable? = null,
-    val iconKey: String = type,
-    val label: String,
-    val stateText: String = "",
-    val longClickable: Boolean = false,
-)
 
 data class GlassRenderState(
     val material: Int = GlassSettings.DEFAULT_MATERIAL,
@@ -41,16 +26,6 @@ data class GlassRenderState(
     val powerSaveMode: Boolean = false,
     val solidInBatterySaver: Boolean = true,
 )
-
-interface WidgetTileActionHandler {
-    fun onTileClick(slotIndex: Int, type: String, view: View)
-    fun onTileLongClick(slotIndex: Int, type: String, view: View): Boolean
-}
-
-interface WidgetVisualFeedback {
-    fun onTileToggled(slotIndex: Int, type: String, newActive: Boolean)
-    fun onTileBlocked(slotIndex: Int, type: String)
-}
 
 private class LaunchableLockWidgetTileView(context: Context) :
     LockWidgetTileView(context), LaunchableView {
@@ -73,38 +48,25 @@ private class LaunchableLockWidgetTileView(context: Context) :
 class LockScreenWidgets(context: Context, attrs: AttributeSet) :
     LockWidgetsRowView(context, attrs, { LaunchableLockWidgetTileView(it) }) {
 
-    private val iconCache = SparseArray<Drawable>()
-    private var actionHandler: WidgetTileActionHandler? = null
-    private var visualFeedback: WidgetVisualFeedback? = null
-
-    private var lastSettings: LockScreenWidgetsController.SettingsState? = null
-    private var lastStates: Map<String, WidgetTileState> = emptyMap()
-    private var aodFrozenStates: Map<String, WidgetTileState>? = null
-    private var lastGlass: GlassRenderState = GlassRenderState()
+    private var settings = LockWidgetSettings()
+    private var specs: List<LockWidgetSpec> = emptyList()
+    private var glass = GlassRenderState()
     private var shouldBeVisible = false
     private var isDozing = false
     private var isMinMode = false
     private var rootAlpha = 1f
     private var transitionAlpha = 1f
     private var dozeAmount = 0f
-    private var dozeFadeAlpha = 1f
     private var effectiveAlpha = 1f
     private var blurActive = false
     private var onBurnInVisibilityChangedListener: ((Boolean) -> Unit)? = null
 
-    init {
-        setTileInteractionListener(
-            object : TileInteractionListener {
-                override fun onTileClick(slotIndex: Int, type: String, view: View) {
-                    actionHandler?.onTileClick(slotIndex, type, view)
-                }
-
-                override fun onTileLongClick(slotIndex: Int, type: String, view: View): Boolean {
-                    return actionHandler?.onTileLongClick(slotIndex, type, view) ?: true
-                }
-            }
-        )
-    }
+    private val showsOnAod: Boolean
+        get() =
+            settings.enabled &&
+                settings.infoOnAod &&
+                !isMinMode &&
+                specs.any { it.info && it.page == 0 }
 
     fun isInteractiveAlpha(): Boolean = effectiveAlpha >= INTERACTIVE_ALPHA_THRESHOLD
 
@@ -135,44 +97,32 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
         updateEffectiveAlpha()
     }
 
-    fun setDozeAmount(amount: Float) {
+    fun setKeyguardDozeAmount(amount: Float) {
         val clamped = amount.coerceIn(0f, 1f)
         if (dozeAmount == clamped) return
         dozeAmount = clamped
         updateEffectiveAlpha()
     }
 
-    fun setDozeFadeAlpha(alpha: Float) {
-        val clamped = alpha.coerceIn(0f, 1f)
-        if (dozeFadeAlpha == clamped) return
-        dozeFadeAlpha = clamped
-        updateEffectiveAlpha()
-    }
-
     fun setBlurActive(active: Boolean) {
         if (blurActive == active) return
         blurActive = active
-        val allowBlur = blurActive && !isDozing && !isMinMode
-        setEffectiveBlurAlpha(if (allowBlur) effectiveAlpha else 0f)
+        updateEffectiveAlpha()
         render()
     }
 
     private fun updateEffectiveAlpha() {
-        val settings = lastSettings
-        val showOnAod = settings != null && settings.enabled && !settings.hideAod && !isMinMode
+        val onAod = showsOnAod
         val next =
             when {
-                showOnAod && isDozing -> rootAlpha.coerceIn(0f, 1f)
-                showOnAod && dozeAmount > 0f -> {
-                    val blendedTransition = transitionAlpha + (1f - transitionAlpha) * dozeAmount
-                    (rootAlpha * blendedTransition).coerceIn(0f, 1f)
-                }
-                else -> (rootAlpha * transitionAlpha * dozeFadeAlpha).coerceIn(0f, 1f)
-            }
+                onAod && isDozing -> rootAlpha
+                onAod -> rootAlpha * (transitionAlpha + (1f - transitionAlpha) * dozeAmount)
+                else -> rootAlpha * transitionAlpha * (1f - dozeAmount)
+            }.coerceIn(0f, 1f)
         effectiveAlpha = next
         alpha = next
-        val allowBlur = blurActive && !isDozing && !isMinMode
-        setEffectiveBlurAlpha(if (allowBlur) next else 0f)
+        setDozeAmount(if (onAod) dozeAmount else 0f)
+        setEffectiveBlurAlpha(if (blurActive && !isDozing && !isMinMode) next else 0f)
     }
 
     override fun onAttachedToWindow() {
@@ -191,44 +141,25 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
         super.onDetachedFromWindow()
     }
 
-    fun setActionHandler(handler: WidgetTileActionHandler?) {
-        actionHandler = handler
-    }
+    fun animateToggled(id: String, active: Boolean) = each(id) { it.animateToggle(active) }
 
-    fun setVisualFeedback(feedback: WidgetVisualFeedback?) {
-        visualFeedback = feedback
-    }
+    fun animateBlocked(id: String) = each(id) { it.animateBlocked() }
 
-    fun notifyTileToggled(slotIndex: Int, type: String, newActive: Boolean) {
-        animateTileToggle(slotIndex, newActive)
-        visualFeedback?.onTileToggled(slotIndex, type, newActive)
-    }
-
-    fun notifyTileBlocked(slotIndex: Int, type: String) {
-        animateTileBlocked(slotIndex)
-        visualFeedback?.onTileBlocked(slotIndex, type)
+    private fun each(id: String, action: (LockWidgetTileView) -> Unit) {
+        for (spec in currentSpecs) if (spec.type == id) tile(spec.key)?.let(action)
     }
 
     fun updateState(
-        settings: LockScreenWidgetsController.SettingsState,
-        states: Map<String, WidgetTileState>,
+        settings: LockWidgetSettings,
+        specs: List<LockWidgetSpec>,
         glass: GlassRenderState,
         dozing: Boolean,
-        minMode: Boolean = false,
+        minMode: Boolean,
     ) {
-        val enteringDoze = dozing && !isDozing
-        if (enteringDoze) {
-            val source = if (lastStates.isNotEmpty()) lastStates else states
-            aodFrozenStates = HashMap(source)
-            cancelAnimations()
-        } else if (!dozing) {
-            aodFrozenStates = null
-        }
-        lastSettings = settings
-        if (!dozing || aodFrozenStates == null) {
-            lastStates = states
-        }
-        lastGlass = glass
+        if (dozing && !isDozing) cancelAnimations()
+        this.settings = settings
+        this.specs = specs
+        this.glass = glass
         isDozing = dozing
         isMinMode = minMode
         updateEffectiveAlpha()
@@ -236,23 +167,15 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
     }
 
     fun refreshTheme() {
-        iconCache.clear()
         refreshPalette()
         render()
     }
 
-    private fun resolveDrawable(resId: Int): Drawable? {
-        if (resId == 0) return null
-        iconCache.get(resId)?.let { return it }
-        val loaded = context.getDrawable(resId) ?: return null
-        iconCache.put(resId, loaded)
-        return loaded
-    }
-
     private fun render() {
-        val settings = lastSettings
-        if (settings == null || !settings.enabled || isMinMode || (isDozing && settings.hideAod)) {
-            shouldBeVisible = false
+        val aodOutline = isDozing && showsOnAod
+        val shown = settings.enabled && !isMinMode && specs.isNotEmpty() && (!isDozing || aodOutline)
+        shouldBeVisible = shown
+        if (!shown) {
             cancelAnimations()
             setEffectiveBlurAlpha(0f)
             update(
@@ -262,91 +185,31 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
             visibility = GONE
             return
         }
+        if (visibility != VISIBLE) visibility = VISIBLE
 
-        val aodOutline = isDozing && !settings.hideAod
-        val stateSource = if (aodOutline) (aodFrozenStates ?: lastStates) else lastStates
-        val allSlots = settings.allSlots
-        val limit = LockWidgetsGeometry.slotCountForLayout(settings.layout)
-        val specs = ArrayList<LockWidgetSpec>(MAX_SLOTS)
-        var anyVisible = false
-
-        for (i in 0 until MAX_SLOTS) {
-            val type = allSlots.getOrNull(i).orEmpty()
-            val tile =
-                if (i < limit && type.isNotEmpty() && type != "none") stateSource[type] else null
-            if (tile == null) {
-                specs.add(LockWidgetSpec(slotIndex = i, type = "none", visible = false))
-                continue
-            }
-            anyVisible = true
-            specs.add(
-                LockWidgetSpec(
-                    slotIndex = i,
-                    type = tile.type,
-                    label = tile.label,
-                    stateText = tile.stateText,
-                    active = tile.active,
-                    icon = tile.iconDrawable ?: resolveDrawable(tile.iconRes),
-                    iconKey = tile.iconKey,
-                    preserveIconColor =
-                        !aodOutline && tile.type == "weather" && tile.iconDrawable != null,
-                    longClickable = !aodOutline && tile.longClickable,
-                    visible = true,
-                )
-            )
-        }
-
-        if (!anyVisible) {
-            shouldBeVisible = false
-            cancelAnimations()
-            setEffectiveBlurAlpha(0f)
-            update(
-                specs,
-                currentStyle.copy(surfaceBlurEnabled = false, isAodOutline = aodOutline),
-            )
-            visibility = GONE
-            return
-        }
-
-        shouldBeVisible = true
-        if (visibility != VISIBLE) {
-            visibility = VISIBLE
-        }
-
-        if (aodOutline) {
-            cancelAnimations()
-        }
-
-        val glass = lastGlass
-        val batteryBlocksGlass = glass.powerSaveMode && glass.solidInBatterySaver
         val surfaceBlur =
             !aodOutline &&
                 blurActive &&
                 glass.placeOn &&
                 glass.material != GlassSettings.MATERIAL_SOLID &&
-                !batteryBlocksGlass
-        val baseRadius =
-            context.resources.getDimensionPixelSize(R.dimen.keyguard_shortcuts_blur_radius)
-        val scaledRadius =
-            if (surfaceBlur) GlassSettings.scaleBlurRadius(baseRadius, glass.blurScale) else 0
-        val glassLook =
-            if (surfaceBlur) glass.rim?.look(context, Color.TRANSPARENT) else null
-
-        val styleConfig =
+                !(glass.powerSaveMode && glass.solidInBatterySaver)
+        val radius = resources.getDimensionPixelSize(R.dimen.keyguard_shortcuts_blur_radius)
+        setEffectiveBlurAlpha(if (surfaceBlur) effectiveAlpha else 0f)
+        update(
+            specs,
             LockWidgetStyleConfig(
-                layout = settings.layout,
                 size = settings.size,
+                shape = settings.shape,
                 tint = settings.tint,
                 opacity = settings.transparency,
                 material = glass.material,
                 isAodOutline = aodOutline,
                 surfaceBlurEnabled = surfaceBlur,
-                blurRadiusPx = scaledRadius,
-                glassLook = glassLook,
-            )
-
-        setEffectiveBlurAlpha(if (surfaceBlur) effectiveAlpha else 0f)
-        update(specs, styleConfig)
+                blurRadiusPx =
+                    if (surfaceBlur) GlassSettings.scaleBlurRadius(radius, glass.blurScale) else 0,
+                glassLook = if (surfaceBlur) glass.rim?.look(context, Color.TRANSPARENT) else null,
+            ),
+        )
     }
 
     companion object {

@@ -126,6 +126,10 @@ constructor(
 
         constraintSet.apply {
             constrainWidth(R.id.keyguard_widgets, ConstraintSet.MATCH_CONSTRAINT)
+            constrainMaxWidth(
+                R.id.keyguard_widgets,
+                (LockScreenWidgetsLayout.MAX_WIDTH_DP * density).toInt(),
+            )
             constrainHeight(R.id.keyguard_widgets, ConstraintSet.WRAP_CONTENT)
             setVisibilityMode(R.id.keyguard_widgets, ConstraintSet.VISIBILITY_MODE_IGNORE)
             connect(
