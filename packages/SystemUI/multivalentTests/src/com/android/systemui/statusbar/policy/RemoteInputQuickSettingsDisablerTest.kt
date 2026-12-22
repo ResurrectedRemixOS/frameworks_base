@@ -127,6 +127,7 @@ class RemoteInputQuickSettingsDisablerTest : SysuiTestCase() {
                 fakeShadeModeInteractor,
                 Mockito.mock(ConfigurationController::class.java),
                 testScope.backgroundScope,
+                Mockito.mock(KeyguardStateController::class.java),
             )
         // Default these conditions to what they need to be to disable QS.
         configuration = Configuration(mContext.resources.configuration)

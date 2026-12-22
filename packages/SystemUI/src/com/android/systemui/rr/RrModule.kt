@@ -61,6 +61,11 @@ abstract class RrModule {
 
     @Binds
     @IntoMap
+    @ClassKey(QsTileCatalog::class)
+    abstract fun bindQsTileCatalog(impl: QsTileCatalog): CoreStartable
+
+    @Binds
+    @IntoMap
     @ClassKey(PieController::class)
     abstract fun bindPie(impl: PieController): CoreStartable
 

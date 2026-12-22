@@ -18,9 +18,15 @@ package com.android.systemui.statusbar.policy
 import android.app.StatusBarManager
 import android.content.Context
 import android.content.res.Configuration
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.os.UserHandle
+import android.provider.Settings
 import com.android.systemui.CoreStartable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Background
+import com.android.systemui.rr.SecureLockscreen
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.shade.ShadeDisplayAware
 import com.android.systemui.shade.domain.interactor.ShadeModeInteractor
@@ -45,6 +51,7 @@ constructor(
     private val shadeModeInteractor: ShadeModeInteractor,
     configController: ConfigurationController,
     @Background private val backgroundScope: CoroutineScope,
+    private val keyguardStateController: KeyguardStateController,
 ) : ConfigurationController.ConfigurationListener, CoreStartable {
 
     private var remoteInputActive = false
@@ -57,6 +64,21 @@ constructor(
         isLandscape =
             context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         configController.addCallback(this)
+        keyguardStateController.addCallback(
+            object : KeyguardStateController.Callback {
+                override fun onKeyguardShowingChanged() = recomputeDisableFlags()
+
+                override fun onUnlockedChanged() = recomputeDisableFlags()
+            }
+        )
+        context.contentResolver.registerContentObserver(
+            Settings.Secure.getUriFor(SecureLockscreen.QS_DISABLED),
+            false,
+            object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) = recomputeDisableFlags()
+            },
+            UserHandle.USER_ALL,
+        )
     }
 
     override fun start() {
@@ -78,6 +100,13 @@ constructor(
         var mutableState = state
         if (remoteInputActive && isLandscape && !shouldUseSplitNotificationShade) {
             mutableState = state or StatusBarManager.DISABLE2_QUICK_SETTINGS
+        }
+        // QS only, so lockscreen notifications still expand
+        if (
+            !keyguardStateController.isUnlocked &&
+                SecureLockscreen.isEnabled(context, SecureLockscreen.QS_DISABLED)
+        ) {
+            mutableState = mutableState or StatusBarManager.DISABLE2_QUICK_SETTINGS
         }
         return mutableState
     }
