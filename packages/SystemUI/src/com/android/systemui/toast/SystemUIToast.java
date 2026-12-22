@@ -70,6 +70,7 @@ public class SystemUIToast implements ToastPlugin.Toast {
     @Nullable private final Animator mInAnimator;
     @Nullable private final Animator mOutAnimator;
     private boolean mRrAnimated;
+    private boolean mUsesViewMask;
 
     SystemUIToast(LayoutInflater layoutInflater, Context applicationContext, Context displayContext,
             CharSequence text, String packageName, int userId, int orientation) {
@@ -259,7 +260,12 @@ public class SystemUIToast implements ToastPlugin.Toast {
         return mRrAnimated;
     }
 
+    boolean usesViewMask() {
+        return mUsesViewMask;
+    }
+
     private Animator createRrAnimator(int style, boolean enter) {
+        mUsesViewMask |= RrAnimationStyle.isSurfaceStyle(style);
         mRrAnimated = true;
         int speed = RrAnimationStyle.speed(mContext, RrAnimationStyle.TOAST_SPEED,
                 UserHandle.USER_CURRENT);

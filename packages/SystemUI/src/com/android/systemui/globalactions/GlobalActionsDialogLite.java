@@ -3602,6 +3602,11 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             if (rrStyle != RrAnimationStyle.DEFAULT) {
                 animator.setDuration(RrAnimationStyle.duration(isEnter ? 300 : 220, mRrSpeed));
             }
+            final boolean useMask = RrAnimationStyle.isSurfaceStyle(rrStyle);
+            if (useMask) {
+                animator.setInterpolator(new android.view.animation.LinearInterpolator());
+                RrAnimationStyle.bindViewMask(animator, mGlobalActionsLayout, rrStyle, isEnter);
+            }
             Window window = dialog.getWindow();
             final int rotation = dialog.getContext().getDisplay().getRotation();
 
@@ -3609,8 +3614,9 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                 float progress = (float) valueAnimator.getAnimatedValue();
 
                 float alpha = isEnter ? progress : 1 - progress;
-                mGlobalActionsLayout.setAlpha(alpha);
                 window.setDimAmount(mInitialWindowDimAmount * alpha);
+                if (useMask) return;
+                mGlobalActionsLayout.setAlpha(alpha);
                 if (rrStyle != RrAnimationStyle.DEFAULT) {
                     RrAnimationStyle.applyViewProgress(mGlobalActionsLayout, rrStyle, alpha,
                             isEnter, 64f * resources.getDisplayMetrics().density);

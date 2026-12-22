@@ -27,6 +27,24 @@ public class RrAnimationStyleTest {
     }
 
     @Test
+    public void surfaceEffectsAreAvailableInBothDirectionsButNotForPowerButtons() {
+        String[] keys = {RrAnimationStyle.WINDOW, RrAnimationStyle.TOAST_IN,
+                RrAnimationStyle.TOAST_OUT, RrAnimationStyle.POWER_IN, RrAnimationStyle.POWER_OUT};
+        for (int style = RrAnimationStyle.PIXEL_DISSOLVE;
+                style <= RrAnimationStyle.TIME_ECHO; style++) {
+            for (String key : keys) {
+                assertEquals(style, RrAnimationStyle.validatedStyle(key, style));
+            }
+            assertEquals(RrAnimationStyle.DEFAULT,
+                    RrAnimationStyle.validatedStyle(RrAnimationStyle.POWER_ACTION, style));
+        }
+        assertEquals(RrAnimationStyle.DEFAULT,
+                RrAnimationStyle.validatedStyle(RrAnimationStyle.TOAST_IN, RrAnimationStyle.FLIP));
+        assertEquals(RrAnimationStyle.DEFAULT,
+                RrAnimationStyle.validatedStyle(RrAnimationStyle.POWER_OUT, Integer.MAX_VALUE));
+    }
+
+    @Test
     public void allWindowStylesFinishAtExpectedAlpha() {
         for (int style = RrAnimationStyle.ROTATION; style <= RrAnimationStyle.BOUNCE; style++) {
             for (boolean enter : new boolean[] {true, false}) {
