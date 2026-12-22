@@ -24,10 +24,19 @@ public class RrAnimationStyleTest {
     }
 
     @Test
+    public void destructiveWindowEffectsUseOutgoingPage() {
+        for (int style = RrAnimationStyle.DEFAULT; style <= RrAnimationStyle.TIME_ECHO; style++) {
+            assertEquals(style == RrAnimationStyle.FRACTURE
+                            || style == RrAnimationStyle.PIXEL_DISSOLVE,
+                    RrAnimationStyle.destroysOutgoingWindow(style));
+        }
+    }
+
+    @Test
     public void durationIsBounded() {
-        assertEquals(600L, RrAnimationStyle.duration(300, 0));
-        assertEquals(300L, RrAnimationStyle.duration(300, 100));
-        assertEquals(200L, RrAnimationStyle.duration(300, 999));
+        assertEquals(800L, RrAnimationStyle.duration(RrAnimationStyle.WINDOW_DURATION_MS, 0));
+        assertEquals(400L, RrAnimationStyle.duration(RrAnimationStyle.WINDOW_DURATION_MS, 100));
+        assertEquals(267L, RrAnimationStyle.duration(RrAnimationStyle.WINDOW_DURATION_MS, 999));
         assertTrue(RrAnimationStyle.duration(160, 50) <= 333);
         assertTrue(RrAnimationStyle.duration(120, 50) <= 250);
     }
@@ -61,9 +70,9 @@ public class RrAnimationStyleTest {
                 Transformation transformation = new Transformation();
                 animation.getTransformation(1000, transformation);
                 assertEquals(enter ? 0f : 1f, transformation.getAlpha(), 0.001f);
-                animation.getTransformation(1300, transformation);
+                animation.getTransformation(1400, transformation);
                 assertEquals(enter ? 1f : 0f, transformation.getAlpha(), 0.001f);
-                assertEquals(300L, animation.computeDurationHint());
+                assertEquals(400L, animation.computeDurationHint());
             }
         }
     }

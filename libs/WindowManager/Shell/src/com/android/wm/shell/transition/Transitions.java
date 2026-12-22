@@ -387,6 +387,8 @@ public class Transitions implements RemoteCallable<Transitions>,
                 animExecutor, rootTDAOrganizer, InteractionJankMonitor.getInstance());
         mRemoteTransitionHandler =
                 new RemoteTransitionHandler(mMainExecutor, mTransitionLeashManager);
+        mRemoteTransitionHandler.setRrHomeOverride(
+                mDefaultTransitionHandler::getSelectedRrHomeTransition);
         mShellCommandHandler = shellCommandHandler;
         mShellController = shellController;
         // The very last handler (0 in the list) should be the default one.
@@ -406,6 +408,8 @@ public class Transitions implements RemoteCallable<Transitions>,
             mMixpatcher.overridePrePlanner(mMixpatchLegacyPrePlanner);
             mActivityPlanner = new ActivityPlanner(context, pool,
                     displayController, displayInsetsController, mainExecutor, animExecutor);
+            mActivityPlanner.setRrWindowOverride(
+                    mDefaultTransitionHandler::hasSelectedRrWindowTransition);
 
             addPlanner(mMixpatchLegacyPlanner);
             addPlanner(mActivityPlanner);

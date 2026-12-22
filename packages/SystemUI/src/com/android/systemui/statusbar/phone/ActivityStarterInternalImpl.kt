@@ -33,6 +33,7 @@ import android.view.View
 import android.view.WindowManager
 import android.window.RemoteTransition
 import com.android.app.displaylib.PerDisplayRepository
+import com.android.internal.policy.RrAnimationStyle
 import com.android.systemui.ActivityIntentHelper
 import com.android.systemui.Flags
 import com.android.systemui.animation.ActivityTransitionAnimator
@@ -682,6 +683,19 @@ constructor(
         if (
             isInDesktopModeOnCurrentShadeDisplay ||
                 desktopFirstRepository.isDisplayDesktopFirst(currentShadeDisplayId)
+        ) {
+            return false
+        }
+
+        // Animation Studio owns normal unlocked activity launches. The existing
+        // non-remote path still dismisses the shade and invokes the controller callbacks;
+        // this does not affect QS Motion or panel/tile animations.
+        if (isActivityIntent && !keyguardShowing && !showOverLockscreen &&
+            RrAnimationStyle.style(
+                currentShadeContext,
+                RrAnimationStyle.WINDOW,
+                lockScreenUserManager.currentUserId,
+            ) != RrAnimationStyle.DEFAULT
         ) {
             return false
         }

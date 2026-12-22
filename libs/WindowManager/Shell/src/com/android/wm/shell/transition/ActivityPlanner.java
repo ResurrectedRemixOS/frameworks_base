@@ -42,6 +42,8 @@ import com.android.wm.shell.common.ShellExecutor;
 import com.android.wm.shell.shared.TransactionPool;
 import com.android.wm.shell.shared.TransitionUtil;
 
+import java.util.function.Predicate;
+
 /**
  * An isolated planner that specifically handles simple Activity Open and Close animations
  * within the Mixpatcher framework, avoiding the legacy DefaultTransitionHandler logic entirely.
@@ -55,6 +57,11 @@ public class ActivityPlanner implements ITransitionPlanner {
     private final TransitionAnimation mTransitionAnimation;
     private final CounterRotatorHelper mRotator;
     private final TransitionAnimationHelper.RoundedContentTracker mRoundedContentBounds;
+    private Predicate<TransitionInfo> mRrWindowOverride = info -> false;
+
+    void setRrWindowOverride(Predicate<TransitionInfo> override) {
+        mRrWindowOverride = override;
+    }
 
     public ActivityPlanner(Context context, TransactionPool pool,
             DisplayController displayController, DisplayInsetsController displayInsetsController,
@@ -74,6 +81,9 @@ public class ActivityPlanner implements ITransitionPlanner {
     public void plan(@NonNull AnimationPlan plan, @NonNull TransitionInfo fullInfo,
             @NonNull IBinder transition, @NonNull TransitionInfo plannableInfo,
             @NonNull SurfaceControl.Transaction startTransaction) {
+        // Do not claim individual activity surfaces when RR needs the full foreground /
+        // background pair. The legacy dispatcher handles the selected custom window effect.
+        if (mRrWindowOverride.test(fullInfo)) return;
         TransitionWindowAnimation transitionWindowAnimation = null;
         for (int i = plannableInfo.getChanges().size() - 1; i >= 0; --i) {
             final TransitionInfo.Change change = plannableInfo.getChanges().get(i);

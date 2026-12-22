@@ -112,14 +112,25 @@ class WindowAnimation {
     }
 
     void start() {
-        mAnimator.start();
+        if (mAnimation instanceof RrPixelDissolve pixels) {
+            pixels.startWhenReady(mAnimator::start);
+        } else {
+            mAnimator.start();
+        }
     }
 
     void end() {
+        if (mAnimation instanceof RrPixelDissolve pixels) pixels.abortPendingStart();
         mAnimator.end();
     }
 
     void cancelRemoveListeners() {
+        if (mAnimation instanceof RrPixelDissolve pixels && pixels.abortPendingStart()) {
+            // ValueAnimator.cancel() before start doesn't deliver its lifecycle callbacks.
+            // Start immediately on the fallback path, then cancel as usual so resources and
+            // the transition finish callback are released even when capture was still pending.
+            mAnimator.start();
+        }
         mAnimator.removeAllUpdateListeners();
         mAnimator.cancel();
     }
