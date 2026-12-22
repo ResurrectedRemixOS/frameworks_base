@@ -30,6 +30,7 @@ import android.content.Context;
 import android.graphics.Rect;
 import android.os.IBinder;
 import android.util.ArrayMap;
+import android.util.Log;
 import android.view.SurfaceControl;
 import android.window.TransitionInfo;
 import android.window.TransitionInfo.AnimationOptions;
@@ -153,6 +154,15 @@ public class ActivityEmbeddingController implements Transitions.TransitionHandle
             @NonNull Transitions.TransitionFinishCallback finishCallback) {
 
         if (!shouldAnimate(info)) return false;
+
+        // Diagnose large-screen pane transitions without taking ownership of embedding,
+        // divider resize, app-specific gestures or changes to the pane hierarchy. Do not
+        // query Animation Studio preferences or change the existing handler's decisions.
+        if (TransitionUtil.isOpenOrCloseMode(info.getType())) {
+            Log.d("RrPixelDissolve", "Embedded transition preserved: id=" + info.getDebugId()
+                    + " appear=" + TransitionUtil.isOpeningType(info.getType())
+                    + " participants=" + info.getChanges().size());
+        }
 
         // Start ActivityEmbedding animation.
         mTransitionCallbacks.put(transition, finishCallback);
