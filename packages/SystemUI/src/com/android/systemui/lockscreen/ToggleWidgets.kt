@@ -26,6 +26,7 @@ import com.android.systemui.res.R
 import com.android.systemui.rr.lockwidgets.render.LockWidgetSpec
 import com.android.systemui.settings.UserTracker
 import com.android.systemui.statusbar.connectivity.AccessPointController
+import com.android.systemui.statusbar.pipeline.airplane.domain.interactor.AirplaneModeInteractor
 import com.android.systemui.statusbar.pipeline.mobile.data.repository.MobileConnectionsRepository
 import com.android.systemui.statusbar.pipeline.wifi.data.repository.WifiRepository
 import com.android.systemui.statusbar.pipeline.wifi.shared.model.WifiNetworkModel
@@ -163,12 +164,21 @@ private fun InternetDialogManager.show(access: AccessPointController, view: View
 internal class MobileDataWidget(
     host: LockWidgetHost,
     private val repository: MobileConnectionsRepository,
+    private val airplaneMode: AirplaneModeInteractor,
     private val dialog: InternetDialogManager,
     private val access: AccessPointController,
 ) : LockWidget("data", host) {
 
+    private data class DataState(
+        val subId: Int,
+        val on: Boolean,
+        val network: String?,
+        val airplane: Boolean,
+    )
+
     private var subId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
     private var on = false
+    private var airplane = false
     private var network: String? = null
 
     private val hasSim: Boolean
@@ -177,8 +187,8 @@ internal class MobileDataWidget(
     override val unlockHint = R.string.lockscreen_widgets_unlock_data
 
     override suspend fun listen() {
-        repository.defaultDataSubId
-            .flatMapLatest { id ->
+        val dataFlow =
+            repository.defaultDataSubId.flatMapLatest { id ->
                 val sub = id ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
                 if (!SubscriptionManager.isValidSubscriptionId(sub)) {
                     flowOf(Triple(sub, false, null))
@@ -189,31 +199,39 @@ internal class MobileDataWidget(
                     }
                 }
             }
+        combine(dataFlow, airplaneMode.isAirplaneMode) { (id, enabled, name), inAirplane ->
+                DataState(id, enabled, name, inAirplane)
+            }
             .distinctUntilChanged()
-            .collect { (id, enabled, name) ->
-                subId = id
-                on = enabled
-                network = name
+            .collect { state ->
+                subId = state.subId
+                on = state.on
+                network = state.network
+                airplane = state.airplane
                 changed()
             }
     }
 
-    override fun state(size: Int): LockWidgetSpec =
-        tile(
+    override fun state(size: Int): LockWidgetSpec {
+        val available = hasSim && !airplane
+        val active = on && available
+        return tile(
             size,
             text(R.string.quick_settings_data_label),
             when {
+                airplane -> onOff(false)
                 !hasSim -> text(R.string.lock_widgets_no_sim)
                 on -> network ?: onOff(true)
                 else -> onOff(false)
             },
-            active = on && hasSim,
-            available = hasSim,
-            iconKey = if (on) "data" else "data_off",
+            active = active,
+            available = available,
+            iconKey = if (active) "data" else "data_off",
         )
+    }
 
     override fun onClick(part: Int, view: View) {
-        if (!hasSim) {
+        if (!hasSim || airplane) {
             host.blocked(this)
             return
         }

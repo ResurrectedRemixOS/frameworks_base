@@ -30,6 +30,7 @@ import com.android.systemui.rr.lockwidgets.render.LockWidgetBoard
 import com.android.systemui.settings.UserTracker
 import com.android.systemui.statusbar.NotificationLockscreenUserManager
 import com.android.systemui.statusbar.connectivity.AccessPointController
+import com.android.systemui.statusbar.pipeline.airplane.domain.interactor.AirplaneModeInteractor
 import com.android.systemui.statusbar.pipeline.mobile.data.repository.MobileConnectionsRepository
 import com.android.systemui.statusbar.pipeline.wifi.data.repository.WifiRepository
 import com.android.systemui.statusbar.policy.BatteryController
@@ -50,6 +51,7 @@ class LockWidgetFactory
 constructor(
     private val accessPoints: AccessPointController,
     private val activityStarter: ActivityStarter,
+    private val airplaneMode: Lazy<AirplaneModeInteractor>,
     private val alarms: Lazy<NextAlarmController>,
     private val audio: AudioManager,
     private val battery: Lazy<BatteryController>,
@@ -88,7 +90,14 @@ constructor(
         when (id) {
             "torch" -> TorchWidget(host, flashlight, flashlightInteractor.get(), flashlightDialog)
             "wifi" -> WifiWidget(host, wifi.get(), internetDialog.get(), accessPoints)
-            "data" -> MobileDataWidget(host, mobile.get(), internetDialog.get(), accessPoints)
+            "data" ->
+                MobileDataWidget(
+                    host,
+                    mobile.get(),
+                    airplaneMode.get(),
+                    internetDialog.get(),
+                    accessPoints,
+                )
             "bt" -> BluetoothWidget(host, bluetooth, bluetoothDetails)
             "ringer",
             "silent" -> RingerWidget(id, host, ringer, audio, vibrator?.hasVibrator() == true)
