@@ -527,7 +527,14 @@ internal class TorchLevelWidget(
 
     override fun onLevel(level: Float, done: Boolean) {
         val now = model as? FlashlightModel.Available.Level ?: return
-        val next = (level * now.max).roundToInt().coerceIn(1, now.max)
+        val next = (level * now.max).roundToInt()
+        if (next == 0) {
+            if (!now.enabled) return
+            model = now.copy(enabled = false)
+            changed()
+            controller.setFlashlight(false)
+            return
+        }
         if (!done && now.enabled && next == now.level) return
         model = now.copy(enabled = true, level = next)
         changed()
