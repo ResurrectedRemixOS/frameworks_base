@@ -13,7 +13,6 @@ import android.icu.util.Measure;
 import android.icu.util.MeasureUnit;
 import android.os.BatteryManager;
 import android.os.SystemClock;
-import android.os.UserHandle;
 import android.util.AttributeSet;
 import android.view.View;
 import android.widget.ImageView;
@@ -111,7 +110,7 @@ public class GlobalActionsHeroView extends LinearLayout {
         }
         button.setVisibility(VISIBLE);
         RrAnimationStyle.configureAction(button, RrAnimationStyle.style(getContext(),
-                RrAnimationStyle.POWER_ACTION, UserHandle.USER_CURRENT));
+                RrAnimationStyle.POWER_ACTION));
         ((ImageView) button.findViewById(iconId)).setImageDrawable(action.getIcon(getContext()));
         button.setOnClickListener(v -> listener.onClick(action));
         button.setOnLongClickListener(v -> listener.onLongClick(action));

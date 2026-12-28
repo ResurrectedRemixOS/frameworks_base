@@ -691,11 +691,8 @@ constructor(
         // non-remote path still dismisses the shade and invokes the controller callbacks;
         // this does not affect QS Motion or panel/tile animations.
         if (isActivityIntent && !keyguardShowing && !showOverLockscreen &&
-            RrAnimationStyle.style(
-                currentShadeContext,
-                RrAnimationStyle.WINDOW,
-                lockScreenUserManager.currentUserId,
-            ) != RrAnimationStyle.DEFAULT
+            RrAnimationStyle.style(currentShadeContext, RrAnimationStyle.WINDOW) !=
+                RrAnimationStyle.DEFAULT
         ) {
             return false
         }

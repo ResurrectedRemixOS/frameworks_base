@@ -206,6 +206,7 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
 
         TransitionAnimation.initAttributeCache(mContext, mMainHandler);
         mRoundedContentBounds.init();
+        RrAnimationStyle.watch(mContext);
     }
 
     private void updateEnterpriseThumbnailDrawable() {
@@ -1075,9 +1076,8 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
             a = mTransitionAnimation.createRelaunchAnimation(endBounds, mInsets, endBounds);
         } else if (rrHome != null && (change == rrHome.app || change == rrHome.home)) {
             final int style = RrAnimationStyle.style(mContext,
-                    RrAnimationStyle.windowKey(rrHome.opening), UserHandle.USER_CURRENT);
-            final int speed = RrAnimationStyle.speed(mContext, RrAnimationStyle.WINDOW_SPEED,
-                    UserHandle.USER_CURRENT);
+                    RrAnimationStyle.windowKey(rrHome.opening));
+            final int speed = RrAnimationStyle.speed(mContext, RrAnimationStyle.WINDOW_SPEED);
             a = change == rrHome.home ? createRrBackdropAnimation(style, speed)
                     : createRrForegroundAnimation(style, rrHome.opening, speed);
         } else if ((rrAnimation = loadRrWindowAnimation(type, info, change, isDreamTransition)) != null) {
@@ -1146,7 +1146,7 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
                 || TransitionUtil.isDreamTransition(info)) return null;
         RrHomeTransition home = RrHomeTransition.find(info, this::isRrAppOption);
         return home != null && RrAnimationStyle.style(mContext,
-                RrAnimationStyle.windowKey(home.opening), UserHandle.USER_CURRENT)
+                RrAnimationStyle.windowKey(home.opening))
                 != RrAnimationStyle.DEFAULT ? home : null;
     }
 
@@ -1235,16 +1235,14 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
         if (!TransitionUtil.isOpenOrCloseMode(type)) return null;
         final boolean opening = TransitionUtil.isOpeningType(type);
         final boolean enteringChange = TransitionUtil.isOpeningType(change.getMode());
-        final int style = RrAnimationStyle.style(mContext,
-                RrAnimationStyle.windowKey(opening), UserHandle.USER_CURRENT);
+        final int style = RrAnimationStyle.style(mContext, RrAnimationStyle.windowKey(opening));
         if (style == RrAnimationStyle.DEFAULT) return null;
         if (!canApplyRrWindowAnimation(info) || isDreamTransition
                 || !isRrAppChange(info, change) || !isRrAppOption(change)) return null;
         for (TransitionInfo.Change other : info.getChanges()) {
             if (isRrAppChange(info, other) && !isRrAppOption(other)) return null;
         }
-        final int speed = RrAnimationStyle.speed(mContext,
-                RrAnimationStyle.WINDOW_SPEED, UserHandle.USER_CURRENT);
+        final int speed = RrAnimationStyle.speed(mContext, RrAnimationStyle.WINDOW_SPEED);
         final boolean destroyOutgoing = opening && RrAnimationStyle.destroysOutgoingWindow(style)
                 && hasRrOpeningPair(info, change);
         final boolean foreground = destroyOutgoing ? !enteringChange : enteringChange == opening;

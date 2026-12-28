@@ -236,8 +236,7 @@ public class SystemUIToast implements ToastPlugin.Toast {
             return mPluginToast.getInAnimation();
         }
 
-        final int style = RrAnimationStyle.style(mContext, RrAnimationStyle.TOAST_IN,
-                UserHandle.USER_CURRENT);
+        final int style = RrAnimationStyle.style(mContext, RrAnimationStyle.TOAST_IN);
         if (!isPluginToast() && style != RrAnimationStyle.DEFAULT) {
             return createRrAnimator(style, true);
         }
@@ -248,8 +247,7 @@ public class SystemUIToast implements ToastPlugin.Toast {
         if (isPluginToast() && mPluginToast.getOutAnimation() != null) {
             return mPluginToast.getOutAnimation();
         }
-        final int style = RrAnimationStyle.style(mContext, RrAnimationStyle.TOAST_OUT,
-                UserHandle.USER_CURRENT);
+        final int style = RrAnimationStyle.style(mContext, RrAnimationStyle.TOAST_OUT);
         if (!isPluginToast() && style != RrAnimationStyle.DEFAULT) {
             return createRrAnimator(style, false);
         }
@@ -267,8 +265,7 @@ public class SystemUIToast implements ToastPlugin.Toast {
     private Animator createRrAnimator(int style, boolean enter) {
         mUsesViewMask |= RrAnimationStyle.isSurfaceStyle(style);
         mRrAnimated = true;
-        int speed = RrAnimationStyle.speed(mContext, RrAnimationStyle.TOAST_SPEED,
-                UserHandle.USER_CURRENT);
+        int speed = RrAnimationStyle.speed(mContext, RrAnimationStyle.TOAST_SPEED);
         // Even at 0.5x, stay within the stock 333ms in / 250ms out buffers.
         return RrAnimationStyle.viewAnimator(getView(), style, enter,
                 RrAnimationStyle.duration(enter ? 160 : 120, speed),

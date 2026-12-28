@@ -39,7 +39,6 @@ import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.IBinder;
-import android.os.UserHandle;
 import android.provider.Settings;
 import android.view.Surface;
 import android.view.SurfaceControl;
@@ -291,13 +290,12 @@ public class PipExpandHandler implements Transitions.TransitionHandler,
         // Preserve the real expanding video, crop, and source-rect geometry. Only ordinary
         // same-display fullscreen expansions get a Studio-paced settle.
         if (!isDifferentDisplay && delta == ROTATION_0 && !mPipDesktopState.isPipInDesktopMode()
-                && RrAnimationStyle.style(mContext, RrAnimationStyle.WINDOW,
-                        UserHandle.USER_CURRENT) != RrAnimationStyle.DEFAULT
+                && RrAnimationStyle.style(mContext, RrAnimationStyle.WINDOW)
+                        != RrAnimationStyle.DEFAULT
                 && Settings.Global.getFloat(mContext.getContentResolver(),
                         Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) != 0f) {
             animator.setDuration(RrAnimationStyle.duration(RrAnimationStyle.WINDOW_DURATION_MS,
-                    RrAnimationStyle.speed(mContext, RrAnimationStyle.WINDOW_SPEED,
-                            UserHandle.USER_CURRENT)));
+                    RrAnimationStyle.speed(mContext, RrAnimationStyle.WINDOW_SPEED)));
         }
         // For different displays, let's do alpha animation instead since trying to animate expand
         // across displays is very jarring.

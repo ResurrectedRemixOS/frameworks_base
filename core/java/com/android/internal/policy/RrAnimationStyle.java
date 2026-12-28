@@ -10,10 +10,17 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.animation.StateListAnimator;
 import android.animation.ValueAnimator;
+import android.content.BroadcastReceiver;
+import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.database.ContentObserver;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
-import android.os.Binder;
+import android.os.Handler;
+import android.os.UserHandle;
 import android.provider.Settings;
 import android.view.View;
 import android.view.animation.AlphaAnimation;
@@ -25,6 +32,8 @@ import android.view.animation.OvershootInterpolator;
 import android.view.animation.RotateAnimation;
 import android.view.animation.ScaleAnimation;
 import android.view.animation.TranslateAnimation;
+
+import com.android.internal.os.BackgroundThread;
 
 /** Shared, bounded RR animation settings and effects. @hide */
 public final class RrAnimationStyle {
@@ -64,6 +73,11 @@ public final class RrAnimationStyle {
     private static final OvershootInterpolator BOUNCE_INTERPOLATOR =
             new OvershootInterpolator(1.2f);
 
+    private static final String[] KEYS = {ENABLED, WINDOW, WINDOW_EXIT, WINDOW_SPEED, TOAST_IN,
+            TOAST_OUT, TOAST_SPEED, POWER_IN, POWER_OUT, POWER_SPEED, POWER_ACTION};
+
+    private static volatile int[] sWatched;
+
     private RrAnimationStyle() {}
 
     /** Select the setting for the foreground transition direction. */
@@ -71,25 +85,99 @@ public final class RrAnimationStyle {
         return opening ? WINDOW : WINDOW_EXIT;
     }
 
-    /** Animation Studio is opt-in; an unset or disabled switch means native animations. */
-    public static boolean isEnabled(Context context, int userId) {
-        return read(context, ENABLED, 0, userId) == 1;
+    public static void watch(Context context) {
+        synchronized (KEYS) {
+            if (sWatched != null) return;
+            sWatched = new int[KEYS.length];
+        }
+        final Context app = context.getApplicationContext() != null
+                ? context.getApplicationContext() : context;
+        final Handler handler = BackgroundThread.getHandler();
+        final Runnable reload = () -> sWatched = load(app);
+        handler.post(() -> {
+            if (app.checkSelfPermission(android.Manifest.permission.INTERACT_ACROSS_USERS_FULL)
+                    != PackageManager.PERMISSION_GRANTED) {
+                sWatched = null;
+                return;
+            }
+            final ContentObserver observer = new ContentObserver(handler) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    handler.removeCallbacks(reload);
+                    handler.post(reload);
+                }
+            };
+            for (String key : KEYS) {
+                app.getContentResolver().registerContentObserver(Settings.Secure.getUriFor(key),
+                        false, observer, UserHandle.USER_ALL);
+            }
+            app.registerReceiver(new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context receiver, Intent intent) {
+                    reload.run();
+                }
+            }, new IntentFilter(Intent.ACTION_USER_SWITCHED), null, handler);
+            reload.run();
+        });
     }
 
-    /** Effective style for every runtime consumer. Previews use configuredStyle instead. */
-    public static int style(Context context, String key, int userId) {
-        return isEnabled(context, userId) ? configuredStyle(context, key, userId) : DEFAULT;
+    private static int[] load(Context context) {
+        final ContentResolver resolver = context.getContentResolver();
+        final int[] values = new int[KEYS.length];
+        if (Settings.Secure.getIntForUser(resolver, ENABLED, 0, UserHandle.USER_CURRENT) != 1) {
+            return values;
+        }
+        values[0] = 1;
+        for (int i = 1; i < KEYS.length; i++) {
+            values[i] = configured(resolver, KEYS[i], UserHandle.USER_CURRENT);
+        }
+        return values;
     }
 
-    public static int configuredStyle(Context context, String key, int userId) {
+    private static int index(String key) {
+        for (int i = 0; i < KEYS.length; i++) {
+            if (KEYS[i].equals(key)) return i;
+        }
+        throw new IllegalArgumentException(key);
+    }
+
+    private static boolean isSpeed(String key) {
+        return WINDOW_SPEED.equals(key) || TOAST_SPEED.equals(key) || POWER_SPEED.equals(key);
+    }
+
+    private static int configured(ContentResolver resolver, String key, int userId) {
+        if (isSpeed(key)) {
+            final int speed = Settings.Secure.getIntForUser(resolver, key, DEFAULT_SPEED, userId);
+            return Math.max(MIN_SPEED, Math.min(MAX_SPEED, speed));
+        }
         final boolean windowExit = WINDOW_EXIT.equals(key);
-        int value = read(context, key, windowExit ? Integer.MIN_VALUE : DEFAULT, userId);
+        int value = Settings.Secure.getIntForUser(resolver, key,
+                windowExit ? Integer.MIN_VALUE : DEFAULT, userId);
         // Until the user saves an independent exit style, retain the legacy shared style.
         // An explicit Default (0) is a valid selection and never falls back.
         if (windowExit && value == Integer.MIN_VALUE) {
-            value = read(context, WINDOW, DEFAULT, userId);
+            value = Settings.Secure.getIntForUser(resolver, WINDOW, DEFAULT, userId);
         }
         return validatedStyle(key, value);
+    }
+
+    /** Animation Studio is opt-in; an unset or disabled switch means native animations. */
+    public static boolean isEnabled(Context context) {
+        final int[] watched = sWatched;
+        if (watched != null) return watched[0] == 1;
+        return Settings.Secure.getIntForUser(context.getContentResolver(), ENABLED, 0,
+                context.getUserId()) == 1;
+    }
+
+    /** Effective style for every runtime consumer. Previews use configuredStyle instead. */
+    public static int style(Context context, String key) {
+        final int[] watched = sWatched;
+        if (watched != null) return watched[index(key)];
+        return isEnabled(context) ? configuredStyle(context, key) : DEFAULT;
+    }
+
+    public static int configuredStyle(Context context, String key) {
+        return configured(context.getContentResolver(), key, context.getUserId());
     }
 
     static int validatedStyle(String key, int value) {
@@ -106,19 +194,15 @@ public final class RrAnimationStyle {
         return value;
     }
 
-    public static int speed(Context context, String key, int userId) {
-        int value = read(context, key, DEFAULT_SPEED, userId);
-        return Math.max(MIN_SPEED, Math.min(MAX_SPEED, value));
+    public static int speed(Context context, String key) {
+        final int[] watched = sWatched;
+        if (watched == null) return configuredSpeed(context, key);
+        final int speed = watched[index(key)];
+        return speed == 0 ? DEFAULT_SPEED : speed;
     }
 
-    private static int read(Context context, String key, int defaultValue, int userId) {
-        final long identity = Binder.clearCallingIdentity();
-        try {
-            return Settings.Secure.getIntForUser(context.getContentResolver(), key,
-                    defaultValue, userId);
-        } finally {
-            Binder.restoreCallingIdentity(identity);
-        }
+    public static int configuredSpeed(Context context, String key) {
+        return configured(context.getContentResolver(), key, context.getUserId());
     }
 
     public static long duration(long base, int speed) {

@@ -28,7 +28,6 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.IBinder;
-import android.os.UserHandle;
 import android.provider.Settings;
 import android.view.SurfaceControl;
 import android.window.TransitionInfo;
@@ -168,8 +167,8 @@ public class PipRemoveHandler implements Transitions.TransitionHandler,
                 startBounds.width(), startBounds.height());
         finishTransaction.setAlpha(pipChange.getLeash(), 0f);
         final boolean rrDismiss = info.getType() == TRANSIT_REMOVE_PIP
-                && RrAnimationStyle.style(mContext, RrAnimationStyle.WINDOW_EXIT,
-                        UserHandle.USER_CURRENT) != RrAnimationStyle.DEFAULT
+                && RrAnimationStyle.style(mContext, RrAnimationStyle.WINDOW_EXIT)
+                        != RrAnimationStyle.DEFAULT
                 && Settings.Global.getFloat(mContext.getContentResolver(),
                         Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) != 0f;
         if (mPendingRemoveWithFadeout || rrDismiss) {
@@ -180,8 +179,7 @@ public class PipRemoveHandler implements Transitions.TransitionHandler,
             if (rrDismiss) {
                 // Keep the real video surface and its PiP corners; never snapshot PiP content.
                 animator.setDuration(RrAnimationStyle.duration(300,
-                        RrAnimationStyle.speed(mContext, RrAnimationStyle.WINDOW_SPEED,
-                                UserHandle.USER_CURRENT)));
+                        RrAnimationStyle.speed(mContext, RrAnimationStyle.WINDOW_SPEED)));
                 animator.setInterpolator(new android.view.animation.AccelerateInterpolator());
             }
             animator.setAnimationEndCallback(() -> {

@@ -493,8 +493,8 @@ class BackNavigationController {
                                     && !currentActivity.info.supportsPictureInPicture()))
                     && currentActivity.getTaskFragment() != null
                     && currentActivity.getTaskFragment().asTask() != null
-                    && RrAnimationStyle.style(wmService.mContext, RrAnimationStyle.WINDOW_EXIT,
-                            currentActivity.mUserId) != RrAnimationStyle.DEFAULT) {
+                    && RrAnimationStyle.style(wmService.mContext, RrAnimationStyle.WINDOW_EXIT)
+                            != RrAnimationStyle.DEFAULT) {
                 prepareAnimation = false;
             }
 
@@ -2337,6 +2337,7 @@ class BackNavigationController {
     void setWindowManager(WindowManagerService wm) {
         mWindowManagerService = wm;
         mAnimationHandler = new AnimationHandler(wm);
+        RrAnimationStyle.watch(wm.mContext);
     }
 
     boolean isWallpaperVisible(WindowState w) {

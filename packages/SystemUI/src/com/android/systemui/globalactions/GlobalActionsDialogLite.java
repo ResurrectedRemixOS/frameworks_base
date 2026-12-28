@@ -2004,7 +2004,7 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             Context context = parent.getContext();
             View view = action.create(context, convertView, parent, LayoutInflater.from(context));
             RrAnimationStyle.configureAction(view, RrAnimationStyle.style(context,
-                    RrAnimationStyle.POWER_ACTION, mUserTracker.getUserId()));
+                    RrAnimationStyle.POWER_ACTION));
 
             if (Flags.enableInsetFocusRings()
                     && mResources.getBoolean(
@@ -2152,7 +2152,7 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             // On TV the icon takes the D-pad focus, like in the main menu
             View clickView = isTv() ? icon : view;
             RrAnimationStyle.configureAction(clickView, RrAnimationStyle.style(mContext,
-                    RrAnimationStyle.POWER_ACTION, mUserTracker.getUserId()));
+                    RrAnimationStyle.POWER_ACTION));
             clickView.setOnClickListener(v -> onClickItem(position));
             if (action instanceof LongPressAction) {
                 clickView.setOnLongClickListener(v -> onLongClickItem(position));
@@ -3514,12 +3514,9 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             if (mCurrentDialog == null) {
                 return;
             }
-            mRrEnterStyle = RrAnimationStyle.style(mContext, RrAnimationStyle.POWER_IN,
-                    UserHandle.USER_CURRENT);
-            mRrExitStyle = RrAnimationStyle.style(mContext, RrAnimationStyle.POWER_OUT,
-                    UserHandle.USER_CURRENT);
-            mRrSpeed = RrAnimationStyle.speed(mContext, RrAnimationStyle.POWER_SPEED,
-                    UserHandle.USER_CURRENT);
+            mRrEnterStyle = RrAnimationStyle.style(mContext, RrAnimationStyle.POWER_IN);
+            mRrExitStyle = RrAnimationStyle.style(mContext, RrAnimationStyle.POWER_OUT);
+            mRrSpeed = RrAnimationStyle.speed(mContext, RrAnimationStyle.POWER_SPEED);
             // Explicit RR animations take precedence over source morphs; when both
             // directions are Default the entire existing path is unchanged.
             DialogTransitionAnimator.Controller controller =
