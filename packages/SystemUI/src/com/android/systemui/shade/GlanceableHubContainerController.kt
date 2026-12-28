@@ -61,6 +61,7 @@ import com.android.systemui.keyguard.domain.interactor.KeyguardTransitionInterac
 import com.android.systemui.keyguard.shared.model.Edge
 import com.android.systemui.keyguard.shared.model.KeyguardState
 import com.android.systemui.lifecycle.repeatWhenAttached
+import com.android.systemui.lockscreen.LockScreenWidgets
 import com.android.systemui.log.LogBuffer
 import com.android.systemui.log.core.Logger
 import com.android.systemui.log.dagger.CommunalTouchLog
@@ -245,8 +246,8 @@ constructor(
     /** True if the keyguard transition state is finished on [KeyguardState.LOCKSCREEN]. */
     private var onLockscreen = false
 
-    /** True from a down on the Now Bar until that touch ends; its swipes are its own. */
-    private var touchOnNowBar = false
+    /** True from a down on the Now Bar or the widgets until that touch ends; it is theirs. */
+    private var touchOwned = false
 
     /**
      * True if the shade ever fully expands and the user isn't interacting with it (aka finger on
@@ -505,12 +506,12 @@ constructor(
         }
 
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            touchOnNowBar = !hubShowing && isWithinNowBar(ev.x.toInt(), ev.y.toInt())
+            touchOwned = !hubShowing && (isWithinNowBar(ev) || isWithinWidgets(ev))
         }
-        if (touchOnNowBar) {
+        if (touchOwned) {
             if (ev.actionMasked == MotionEvent.ACTION_UP ||
                 ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                touchOnNowBar = false
+                touchOwned = false
             }
             return false
         }
@@ -543,13 +544,22 @@ constructor(
         return handleTouchEventOnCommunalView(ev)
     }
 
-    private fun isWithinNowBar(x: Int, y: Int): Boolean {
-        val bar = communalContainerWrapper?.rootView?.findViewById<View>(R.id.now_bar)
-        if (bar == null || !bar.isShown) return false
-        val bounds = Rect()
-        bar.getBoundsOnScreen(bounds)
-        return bounds.contains(x, y)
+    private fun isWithinNowBar(ev: MotionEvent): Boolean {
+        val bar = lockscreenView(R.id.now_bar) ?: return false
+        return bar.boundsOnScreen().contains(ev.x.toInt(), ev.y.toInt())
     }
+
+    private fun isWithinWidgets(ev: MotionEvent): Boolean {
+        val widgets = lockscreenView(R.id.keyguard_widgets) as? LockScreenWidgets ?: return false
+        val bounds = widgets.boundsOnScreen()
+        return bounds.contains(ev.x.toInt(), ev.y.toInt()) &&
+            widgets.ownsTouch(ev.x - bounds.left, ev.y - bounds.top)
+    }
+
+    private fun lockscreenView(id: Int): View? =
+        communalContainerWrapper?.rootView?.findViewById<View>(id)?.takeIf { it.isShown }
+
+    private fun View.boundsOnScreen(): Rect = Rect().also { getBoundsOnScreen(it) }
 
     private fun handleTouchEventOnCommunalView(ev: MotionEvent): Boolean {
         val isDown = ev.actionMasked == MotionEvent.ACTION_DOWN

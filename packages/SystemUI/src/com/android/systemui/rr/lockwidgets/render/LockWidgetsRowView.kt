@@ -85,6 +85,9 @@ constructor(
 
     fun tile(key: String): LockWidgetTileView? = tiles[key]
 
+    fun ownsTouch(x: Float, y: Float): Boolean =
+        interactive && (pageCount > 1 || tileAt(x, y) != null)
+
     fun cancelAnimations() {
         settle?.end()
         for (tile in tiles.values) tile.cancelAnimations()
@@ -367,6 +370,15 @@ constructor(
                 }
         if (swipeable) velocity = VelocityTracker.obtain().also { it.addMovement(ev) }
     }
+
+    private fun tileAt(x: Float, y: Float): LockWidgetTileView? =
+        tiles.values.firstOrNull {
+            it.spec.page == page &&
+                x >= it.x &&
+                x < it.x + it.width &&
+                y >= it.y &&
+                y < it.y + it.height
+        }
 
     private fun swipeStarts(ev: MotionEvent): Boolean {
         if (!swipeable || dragging) return dragging
