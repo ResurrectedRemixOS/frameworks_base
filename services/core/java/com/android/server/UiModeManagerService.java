@@ -1750,6 +1750,9 @@ final class UiModeManagerService extends SystemService {
 
     private boolean doesPackageHaveCallingUid(@NonNull String packageName) {
         int callingUid = mInjector.getCallingUid();
+        if (Process.isPrivateComputeCoreUid(callingUid)) {
+            callingUid = Process.getAppUidForPrivateComputeCoreUid(callingUid);
+        }
         int callingUserId = UserHandle.getUserId(callingUid);
         final long ident = Binder.clearCallingIdentity();
         try {
