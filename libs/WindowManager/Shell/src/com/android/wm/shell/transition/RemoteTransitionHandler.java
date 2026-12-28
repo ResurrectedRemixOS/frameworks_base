@@ -48,6 +48,7 @@ import com.android.wm.shell.shared.TransitionUtil;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.function.Function;
 
 /**
  * Handler that deals with RemoteTransitions. It will only request to handle a transition
@@ -58,6 +59,11 @@ public class RemoteTransitionHandler implements Transitions.TransitionHandler {
 
     private final ShellExecutor mMainExecutor;
     private final TransitionLeashManager mTransitionLeashManager;
+    private Function<TransitionInfo, RrHomeTransition> mRrHomeOverride = info -> null;
+
+    void setRrHomeOverride(Function<TransitionInfo, RrHomeTransition> override) {
+        mRrHomeOverride = override;
+    }
 
     /** Includes remotes explicitly requested by, eg, ActivityOptions */
     private final ArrayMap<IBinder, RemoteTransition> mRequestedRemotes = new ArrayMap<>();
@@ -137,6 +143,7 @@ public class RemoteTransitionHandler implements Transitions.TransitionHandler {
             return false;
         }
         RemoteTransition pendingRemote = mRequestedRemotes.get(transition);
+        final boolean explicitlyRequested = pendingRemote != null;
         if (pendingRemote != null) {
             final TransitionFilter filter = pendingRemote.getFilter();
             if (filter != null && !filter.matches(info)) {
@@ -171,6 +178,19 @@ public class RemoteTransitionHandler implements Transitions.TransitionHandler {
                 info.getDebugId(), pendingRemote);
 
         if (pendingRemote == null) return false;
+
+        final RrHomeTransition rrHome = mRrHomeOverride.apply(info);
+        if (rrHome != null && rrHome.isLauncherRemote(pendingRemote)) {
+            // DefaultTransitionHandler owns the selected effect, including finish/merge.
+            // Consume the explicit launch's callback so Quickstep releases taskbar sync and
+            // its launch resources. A filter-selected Home remote has not been started.
+            if (explicitlyRequested) {
+                onTransitionConsumed(transition, false /* aborted */, finishTransaction);
+            } else {
+                mRequestedRemotes.remove(transition);
+            }
+            return false;
+        }
 
         final Transitions.TransitionFinishCallback wrappedCallback;
         if (addOneOffHandlerLeashes()) {

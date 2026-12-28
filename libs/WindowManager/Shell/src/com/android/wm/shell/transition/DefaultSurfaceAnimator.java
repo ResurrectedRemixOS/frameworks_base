@@ -231,7 +231,11 @@ public class DefaultSurfaceAnimator implements Runnable {
                 transformation.getMatrix().postTranslate(mPosition.x, mPosition.y);
             }
             t.setMatrix(leash, transformation.getMatrix(), mMatrix);
-            t.setAlpha(leash, transformation.getAlpha());
+            float alpha = transformation.getAlpha();
+            if (mAnim instanceof RrPixelDissolve pixels) {
+                alpha = pixels.drawFrame(t, alpha);
+            }
+            t.setAlpha(leash, alpha);
 
             if (mClipRect != null) {
                 boolean needCrop = false;

@@ -71,6 +71,7 @@ import android.window.TaskSnapshot;
 import android.window.TaskSnapshotManager;
 
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.internal.policy.RrAnimationStyle;
 import com.android.internal.policy.TransitionAnimation;
 import com.android.internal.protolog.ProtoLog;
 
@@ -480,6 +481,22 @@ class BackNavigationController {
                                     || backType == BackNavigationInfo.TYPE_CROSS_ACTIVITY
                                     || backType == BackNavigationInfo.TYPE_DIALOG_CLOSE)
                             && (adapter != null && adapter.isAnimatable(backType));
+
+            // A selected RR disappear effect must own the committed close transition, not
+            // the stock predictive animator. Keep gesture dispatch and cancellation intact:
+            // with no remote preview the client callback finishes the Activity normally.
+            if (prepareAnimation && !isOccluded && !currentTask.inMultiWindowMode()
+                    && (backType == BackNavigationInfo.TYPE_CROSS_ACTIVITY
+                            || backType == BackNavigationInfo.TYPE_CROSS_TASK
+                            || (backType == BackNavigationInfo.TYPE_RETURN_TO_HOME
+                                    && prevTask != null && !prevTask.inMultiWindowMode()
+                                    && !currentActivity.info.supportsPictureInPicture()))
+                    && currentActivity.getTaskFragment() != null
+                    && currentActivity.getTaskFragment().asTask() != null
+                    && RrAnimationStyle.style(wmService.mContext, RrAnimationStyle.WINDOW_EXIT,
+                            currentActivity.mUserId) != RrAnimationStyle.DEFAULT) {
+                prepareAnimation = false;
+            }
 
             if (prepareAnimation) {
                 final AnimationHandler.ScheduleAnimationBuilder builder =

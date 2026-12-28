@@ -124,6 +124,7 @@ import com.android.internal.jank.InteractionJankMonitor;
 import com.android.internal.logging.MetricsLogger;
 import com.android.internal.logging.UiEventLogger;
 import com.android.internal.logging.nano.MetricsProto.MetricsEvent;
+import com.android.internal.policy.RrAnimationStyle;
 import com.android.internal.util.EmergencyAffordanceManager;
 import com.android.internal.util.ScreenshotHelper;
 import com.android.internal.util.UserIcons;
@@ -2002,6 +2003,8 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             Action action = getItem(position);
             Context context = parent.getContext();
             View view = action.create(context, convertView, parent, LayoutInflater.from(context));
+            RrAnimationStyle.configureAction(view, RrAnimationStyle.style(context,
+                    RrAnimationStyle.POWER_ACTION, mUserTracker.getUserId()));
 
             if (Flags.enableInsetFocusRings()
                     && mResources.getBoolean(
@@ -2148,6 +2151,8 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             ImageView icon = view.findViewById(R.id.icon);
             // On TV the icon takes the D-pad focus, like in the main menu
             View clickView = isTv() ? icon : view;
+            RrAnimationStyle.configureAction(clickView, RrAnimationStyle.style(mContext,
+                    RrAnimationStyle.POWER_ACTION, mUserTracker.getUserId()));
             clickView.setOnClickListener(v -> onClickItem(position));
             if (action instanceof LongPressAction) {
                 clickView.setOnLongClickListener(v -> onLongClickItem(position));
@@ -3101,6 +3106,10 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
         // Catalyxx glass's morph while the menu came out of the power key, else null
         @Nullable
         private OwnGlassMorph mMorph;
+        private int mRrEnterStyle;
+        private int mRrExitStyle;
+        private int mRrSpeed = RrAnimationStyle.DEFAULT_SPEED;
+        @Nullable private ValueAnimator mRrEnterAnimator;
 
         private final OnBackInvokedCallback mOnBackInvokedCallback;
 
@@ -3485,6 +3494,10 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
 
         @Override
         public void onStop(@NonNull SystemUIDialog dialog) {
+            if (mRrEnterAnimator != null) {
+                mRrEnterAnimator.cancel();
+                mRrEnterAnimator = null;
+            }
             mLightBarController.setGlobalActionsVisible(false);
             mColorExtractor.removeOnColorsChangedListener(this);
             dialog.getOnBackInvokedDispatcher()
@@ -3501,8 +3514,16 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             if (mCurrentDialog == null) {
                 return;
             }
+            mRrEnterStyle = RrAnimationStyle.style(mContext, RrAnimationStyle.POWER_IN,
+                    UserHandle.USER_CURRENT);
+            mRrExitStyle = RrAnimationStyle.style(mContext, RrAnimationStyle.POWER_OUT,
+                    UserHandle.USER_CURRENT);
+            mRrSpeed = RrAnimationStyle.speed(mContext, RrAnimationStyle.POWER_SPEED,
+                    UserHandle.USER_CURRENT);
+            // Explicit RR animations take precedence over source morphs; when both
+            // directions are Default the entire existing path is unchanged.
             DialogTransitionAnimator.Controller controller =
-                    expandable != null ? expandable.dialogTransitionController(
+                    expandable != null && !hasRrMenuStyle() ? expandable.dialogTransitionController(
                             new DialogCuj(InteractionJankMonitor.CUJ_SHADE_DIALOG_OPEN,
                                     INTERACTION_JANK_TAG)) : null;
             if (controller != null) {
@@ -3546,12 +3567,22 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             return mCurrentDialog != null && mCurrentDialog.isShowing();
         }
 
+        private boolean hasRrMenuStyle() {
+            return mRrEnterStyle != RrAnimationStyle.DEFAULT
+                    || mRrExitStyle != RrAnimationStyle.DEFAULT;
+        }
+
         /** Run either the enter or exit animation, then run {@code then}. */
         private void startAnimation(@NonNull SystemUIDialog dialog, boolean isEnter,
                 @Nullable Runnable then) {
-            if (startMorph(dialog, isEnter, then)) {
+            if (!hasRrMenuStyle() && startMorph(dialog, isEnter, then)) {
                 return;
             }
+            if (!isEnter && mRrEnterAnimator != null) {
+                mRrEnterAnimator.cancel();
+                mRrEnterAnimator = null;
+            }
+            final int rrStyle = isEnter ? mRrEnterStyle : mRrExitStyle;
             ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
 
             // Note: these specs should be the same as in popup_enter_material and
@@ -3568,6 +3599,14 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                 animator.setDuration(resources.getInteger(R.integer.config_activityShortDur));
             }
 
+            if (rrStyle != RrAnimationStyle.DEFAULT) {
+                animator.setDuration(RrAnimationStyle.duration(isEnter ? 300 : 220, mRrSpeed));
+            }
+            final boolean useMask = RrAnimationStyle.isSurfaceStyle(rrStyle);
+            if (useMask) {
+                animator.setInterpolator(new android.view.animation.LinearInterpolator());
+                RrAnimationStyle.bindViewMask(animator, mGlobalActionsLayout, rrStyle, isEnter);
+            }
             Window window = dialog.getWindow();
             final int rotation = dialog.getContext().getDisplay().getRotation();
 
@@ -3575,8 +3614,14 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                 float progress = (float) valueAnimator.getAnimatedValue();
 
                 float alpha = isEnter ? progress : 1 - progress;
-                mGlobalActionsLayout.setAlpha(alpha);
                 window.setDimAmount(mInitialWindowDimAmount * alpha);
+                if (useMask) return;
+                mGlobalActionsLayout.setAlpha(alpha);
+                if (rrStyle != RrAnimationStyle.DEFAULT) {
+                    RrAnimationStyle.applyViewProgress(mGlobalActionsLayout, rrStyle, alpha,
+                            isEnter, 64f * resources.getDisplayMetrics().density);
+                    return;
+                }
 
                 // TODO(b/213872558): Support devices that don't have their power button on the
                 // right.
@@ -3616,6 +3661,9 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                 }
             });
 
+            if (isEnter && hasRrMenuStyle()) {
+                mRrEnterAnimator = animator;
+            }
             animator.start();
         }
 
