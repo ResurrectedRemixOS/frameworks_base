@@ -71,6 +71,7 @@ class DisableFlagsRepositoryTest : SysuiTestCase() {
             shadeModeInteractor,
             configurationController,
             testScope.backgroundScope,
+            mock(),
         )
     private val logBuffer =
         LogBufferFactoryImpl(kosmos.realDumpManager, mock()).create("buffer", 10)
