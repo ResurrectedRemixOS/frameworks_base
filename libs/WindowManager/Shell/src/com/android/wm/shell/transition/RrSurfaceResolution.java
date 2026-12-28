@@ -24,8 +24,13 @@ final class RrSurfaceResolution {
 
     private RrSurfaceResolution() {}
 
-    static synchronized Plan choose(int display, int style, int width, int height,
+    static Plan choose(int display, int style, int width, int height,
             boolean lowMemory, boolean highQuality) {
+        return choose(display, style, width, height, lowMemory, highQuality, 0);
+    }
+
+    static synchronized Plan choose(int display, int style, int width, int height,
+            boolean lowMemory, boolean highQuality, int thermalLevel) {
         if (width <= 0 || height <= 0) throw new IllegalArgumentException("Empty capture");
         highQuality &= !lowMemory;
         final long pixels = (long) width * height;
@@ -39,7 +44,7 @@ final class RrSurfaceResolution {
                 sProfiles.remove(sProfiles.keySet().iterator().next());
             }
         }
-        return profile.plan(width, height);
+        return profile.plan(width, height, thermalLevel);
     }
 
     /** The dimensions and transformation stay fixed for the whole transition. */
@@ -86,7 +91,7 @@ final class RrSurfaceResolution {
         }
 
         int report(FrameStats stats) {
-            return mProfile.report(level, stats);
+            return mProfile == null ? level : mProfile.report(level, stats);
         }
     }
 
@@ -104,15 +109,23 @@ final class RrSurfaceResolution {
             mLevel = lowMemory ? 1 : 0;
         }
 
-        synchronized Plan plan(int width, int height) {
+        Plan plan(int width, int height) {
+            return plan(width, height, 0);
+        }
+
+        synchronized Plan plan(int width, int height, int thermalLevel) {
             final long pixels = (long) width * height;
             final long budget = mLowMemory ? LOW_MEMORY_PIXELS
                     : mHighQuality ? HIGH_QUALITY_PIXELS : DEFAULT_PIXELS;
             final double safe = Math.min(1d, Math.min(Math.sqrt(budget / (double) pixels),
                     MAX_BUFFER_SIDE / (double) Math.max(width, height)));
-            final double scale = safe * QUALITY_STEPS[mLevel];
+            // Never compound the pressure limit with an existing quality reduction.
+            // Do not feed temporarily scaled runs into the cool device's profile.
+            final int level = Math.min(QUALITY_STEPS.length - 1, Math.max(thermalLevel, mLevel));
+            final double scale = safe * QUALITY_STEPS[level];
             return new Plan(width, height, Math.max(1, (int) Math.floor(width * scale)),
-                    Math.max(1, (int) Math.floor(height * scale)), mLevel, mHighQuality, this);
+                    Math.max(1, (int) Math.floor(height * scale)), level, mHighQuality,
+                    thermalLevel > 0 ? null : this);
         }
 
         synchronized int report(int usedLevel, FrameStats stats) {

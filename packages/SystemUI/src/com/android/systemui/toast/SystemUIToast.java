@@ -269,10 +269,8 @@ public class SystemUIToast implements ToastPlugin.Toast {
         mRrAnimated = true;
         int speed = RrAnimationStyle.speed(mContext, RrAnimationStyle.TOAST_SPEED,
                 UserHandle.USER_CURRENT);
-        // Even at 0.5x, stay within the stock 333ms in / 250ms out buffers.
-        return RrAnimationStyle.viewAnimator(getView(), style, enter,
-                RrAnimationStyle.duration(enter ? 160 : 120, speed),
-                28f * mDisplayContext.getResources().getDisplayMetrics().density);
+        return RrAnimationStyle.toastAnimator(getView(), style, enter,
+                RrAnimationStyle.duration(enter ? 160 : 120, speed));
     }
 
     /**

@@ -33,6 +33,8 @@ import com.android.wm.shell.common.ShellExecutor;
 
 /** A short-lived, masked copy of the foreground layer. The live leash supplies the fade fallback. */
 final class RrPixelDissolve extends AlphaAnimation {
+    private static final RrAnimationStyle.MaskPool WINDOW_MASKS = new RrAnimationStyle.MaskPool();
+    private float mLastDrawnVisibility = Float.NaN;
     private static final String TAG = "RrPixelDissolve";
     // Wait for the first rendered mask, not a fixed number of frames. Preparation is separate
     // from the selected effect duration and cannot stall the transition indefinitely.
@@ -81,7 +83,7 @@ final class RrPixelDissolve extends AlphaAnimation {
 
     void prepare(SurfaceControl leash, SurfaceControl root, Rect crop, Point offset, int maskLayer,
             int displayId, SurfaceControl.Transaction start, SurfaceControl.Transaction finish,
-            ValueAnimator animator, ShellExecutor animationExecutor) {
+            ValueAnimator animator, ShellExecutor animationExecutor, int thermalLevel) {
         final int w = crop.width();
         final int h = crop.height();
         if (animator.getDuration() == 0 || crop.isEmpty()) {
@@ -94,11 +96,12 @@ final class RrPixelDissolve extends AlphaAnimation {
         // Unclassified devices start at full quality too, then use sustained draw feedback.
         final boolean highQuality = !lowMemory
                 && Build.VERSION.MEDIA_PERFORMANCE_CLASS >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
-        mResolution = RrSurfaceResolution.choose(displayId, mStyle, w, h, lowMemory, highQuality);
+        mResolution = RrSurfaceResolution.choose(displayId, mStyle, w, h, lowMemory, highQuality, thermalLevel);
         Log.i(TAG, "Preparing: style=" + mStyle + " entering=" + mEnter
                 + " size=" + w + "x" + h + " duration=" + animator.getDuration()
                 + " render=" + mResolution.width + "x" + mResolution.height
-                + " qualityLevel=" + mResolution.level + " highQuality=" + highQuality);
+                + " qualityLevel=" + mResolution.level + " highQuality=" + highQuality
+                + " thermalLevel=" + thermalLevel);
         mCaptureGate = new RrSurfaceCaptureGate(animationExecutor, MAX_CAPTURE_PREPARE_MS,
                 () -> markFailure("capture deadline expired"));
         animator.addListener(new AnimatorListenerAdapter() {
@@ -248,23 +251,7 @@ final class RrPixelDissolve extends AlphaAnimation {
             if (mStyle == RrAnimationStyle.FRACTURE) {
                 mFracture = new RrFracture(page);
             } else {
-                if (RrAnimationStyle.isSignatureStyle(mStyle)) {
-                    mMask = RrAnimationStyle.signatureMask(mStyle, mAccent);
-                } else if (mStyle == RrAnimationStyle.TIME_ECHO) {
-                    mMask = RrAnimationStyle.timeEchoMask(mAccent);
-                } else if (mStyle == RrAnimationStyle.INK_BLEED) {
-                    mMask = RrAnimationStyle.inkBleedMask(mAccent);
-                } else if (mStyle == RrAnimationStyle.DOMINO) {
-                    mMask = RrAnimationStyle.dominoMask(mAccent);
-                } else if (mStyle == RrAnimationStyle.PRISM_SHIFT) {
-                    mMask = RrAnimationStyle.prismShiftMask(mAccent);
-                } else if (mStyle == RrAnimationStyle.GRAVITY_WELL) {
-                    mMask = RrAnimationStyle.gravityWellMask(mAccent);
-                } else if (mStyle == RrAnimationStyle.LIQUID_PEEL) {
-                    mMask = RrAnimationStyle.liquidPeelMask();
-                } else {
-                    mMask = RrAnimationStyle.pixelMask();
-                }
+                mMask = WINDOW_MASKS.acquire(mStyle, mAccent);
                 // Keep the authored shader geometry and constants in source pixels even
                 // when its input and render target are smaller.
                 mMask.setFloatUniform("size", mResolution.sourceWidth, mResolution.sourceHeight);
@@ -309,11 +296,15 @@ final class RrPixelDissolve extends AlphaAnimation {
             return visibility;
         }
         try {
-            final long frameStart = System.nanoTime();
-            drawMask(visibility);
-            final long drawTime = System.nanoTime() - frameStart;
-            mFrameStats.sample(frameStart, drawTime,
-                    Choreographer.getInstance().getFrameIntervalNanos());
+            // Preparation queues the initial buffer. Reuse it for the first identical
+            // callback, but still apply the transaction and handoff to the live leash.
+            if (visibility != mLastDrawnVisibility) {
+                final long frameStart = System.nanoTime();
+                drawMask(visibility);
+                final long drawTime = System.nanoTime() - frameStart;
+                mFrameStats.sample(frameStart, drawTime,
+                        Choreographer.getInstance().getFrameIntervalNanos());
+            }
             transaction.show(mOverlay);
             if (!mReportedFirstFrame && progress > 0f) {
                 mReportedFirstFrame = true;
@@ -332,7 +323,9 @@ final class RrPixelDissolve extends AlphaAnimation {
         Canvas canvas = mSurface.lockHardwareCanvas();
         try {
             canvas.drawColor(0, PorterDuff.Mode.CLEAR);
-            if (mFracture != null) {
+            if (visibility == 0f) {
+                // CLEAR already produced the transparent endpoint for every style.
+            } else if (mFracture != null) {
                 mFracture.draw(canvas, visibility);
             } else {
                 mMask.setFloatUniform("visibility", visibility);
@@ -349,6 +342,7 @@ final class RrPixelDissolve extends AlphaAnimation {
         } finally {
             mSurface.unlockCanvasAndPost(canvas);
         }
+        mLastDrawnVisibility = visibility;
     }
 
     private void release(boolean completed) {
@@ -365,6 +359,7 @@ final class RrPixelDissolve extends AlphaAnimation {
         if (mSurface != null) mSurface.release();
         if (mOverlay != null) mOverlay.release();
         mPaint.setShader(null);
+        if (mMask != null && !mFailed) WINDOW_MASKS.recycleWindow(mStyle, mMask);
         mMask = null;
         mFracture = null;
         mSurface = null;

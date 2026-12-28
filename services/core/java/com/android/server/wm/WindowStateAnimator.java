@@ -547,9 +547,11 @@ class WindowStateAnimator {
                 if (attr >= 0) {
                     a = mWin.mDisplayContent.mTransitionAnimation.loadAnimationAttr(
                             mWin.mAttrs, attr);
-                    // App-owned dialogs and panels, not IME, starting windows, security
-                    // overlays or other system windows. Preserve a missing animation.
+                    // Dialog owns its own decor animation. Never replace the remaining
+                    // native direction or an app's explicit dialog style with Window effects.
                     if (a != null && mWin.mActivityRecord != null
+                            && mAttrType != LayoutParams.TYPE_APPLICATION
+                            && mAttrType != LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG
                             && mAttrType != TYPE_BASE_APPLICATION
                             && mAttrType != TYPE_APPLICATION_STARTING
                             && mAttrType >= LayoutParams.FIRST_APPLICATION_WINDOW

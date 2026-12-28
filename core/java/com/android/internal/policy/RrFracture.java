@@ -74,6 +74,11 @@ public final class RrFracture {
             float travel = u * (float) Math.sqrt(u);
             float alpha = Math.min(1f, (1f - u) * 2.6f);
             mGlass.setAlpha(Math.round(255f * alpha));
+            if (u == 0f) {
+                // Stationary shards already use page coordinates and have no edge.
+                canvas.drawPath(s.path, mGlass);
+                continue;
+            }
             int save = canvas.save();
             canvas.translate(s.cx + s.dx * travel, s.cy + s.dy * travel);
             canvas.rotate(s.spin * u);

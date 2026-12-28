@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- Keep the platform animation on whichever side is set to Default. -->
+    <java-symbol type="style" name="Animation.Material.Dialog" />
+    <java-symbol type="style" name="RrDialogLegacyExit" />
+    <java-symbol type="style" name="RrDialogMaterialExit" />
+    <style name="RrDialogLegacyExit" parent="@style/Animation.Dialog">
+        <item name="windowEnterAnimation">@null</item>
+    </style>
+    <style name="RrDialogMaterialExit" parent="@style/Animation.Material.Dialog">
+        <item name="windowEnterAnimation">@null</item>
+    </style>
+    <java-symbol type="style" name="RrDialogLegacyEnter" />
+    <java-symbol type="style" name="RrDialogMaterialEnter" />
+    <style name="RrDialogLegacyEnter" parent="@style/Animation.Dialog">
+        <item name="windowExitAnimation">@null</item>
+    </style>
+    <style name="RrDialogMaterialEnter" parent="@style/Animation.Material.Dialog">
+        <item name="windowExitAnimation">@null</item>
+    </style>
+</resources>

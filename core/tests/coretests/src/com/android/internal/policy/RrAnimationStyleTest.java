@@ -47,14 +47,32 @@ public class RrAnimationStyleTest {
         assertEquals(50, RrAnimationStyle.minimumSpeed(RrAnimationStyle.WINDOW_SPEED));
         assertEquals(25, RrAnimationStyle.minimumSpeed(RrAnimationStyle.TOAST_SPEED));
         assertEquals(25, RrAnimationStyle.minimumSpeed(RrAnimationStyle.POWER_SPEED));
+        assertEquals(25, RrAnimationStyle.minimumSpeed(RrAnimationStyle.DIALOG_SPEED));
+        assertEquals(1040L, RrAnimationStyle.duration(RrAnimationStyle.DIALOG_ENTER_MS, 25));
+        assertEquals(800L, RrAnimationStyle.duration(RrAnimationStyle.DIALOG_EXIT_MS, 25));
         assertTrue(RrAnimationStyle.duration(160, 50) <= 333);
         assertTrue(RrAnimationStyle.duration(120, 50) <= 250);
+    }
+
+    @Test
+    public void categorySwitchesIncludeBothDirectionsAndPowerFeedback() {
+        assertEquals(RrAnimationStyle.WINDOW_ENABLED,
+                RrAnimationStyle.categoryKey(RrAnimationStyle.WINDOW_EXIT));
+        assertEquals(RrAnimationStyle.TOAST_ENABLED,
+                RrAnimationStyle.categoryKey(RrAnimationStyle.TOAST_OUT));
+        assertEquals(RrAnimationStyle.POWER_ENABLED,
+                RrAnimationStyle.categoryKey(RrAnimationStyle.POWER_ACTION));
+        assertEquals(RrAnimationStyle.DIALOG_ENABLED,
+                RrAnimationStyle.categoryKey(RrAnimationStyle.DIALOG_IN));
+        assertEquals(RrAnimationStyle.DIALOG_ENABLED,
+                RrAnimationStyle.categoryKey(RrAnimationStyle.DIALOG_OUT));
     }
 
     @Test
     public void allStylesAreAvailableOnEachDirectionOnly() {
         String[] keys = {RrAnimationStyle.WINDOW, RrAnimationStyle.WINDOW_EXIT,
                 RrAnimationStyle.TOAST_IN, RrAnimationStyle.TOAST_OUT,
+                RrAnimationStyle.DIALOG_IN, RrAnimationStyle.DIALOG_OUT,
                 RrAnimationStyle.POWER_IN, RrAnimationStyle.POWER_OUT};
         for (String key : keys) {
             for (int style = RrAnimationStyle.DEFAULT; style <= RrAnimationStyle.SLIM_RIBBON;
@@ -104,6 +122,38 @@ public class RrAnimationStyleTest {
                 mask.setFloatUniform("visibility", visibility);
                 android.graphics.RenderEffect.createRuntimeShaderEffect(mask, "page");
             }
+        }
+    }
+
+    @Test
+    public void thermalEventsRequireSustainedHeatAndRecoverWithoutPolling() {
+        RrAnimationStyle.ThermalHistory state = new RrAnimationStyle.ThermalHistory();
+        state.record(100, android.os.PowerManager.THERMAL_STATUS_MODERATE);
+        assertEquals(0, state.level(5099));
+        assertEquals(60, RrAnimationStyle.maskRate(state.level(5100)));
+        state.record(5200, android.os.PowerManager.THERMAL_STATUS_SEVERE);
+        assertEquals(45, RrAnimationStyle.maskRate(state.level(5200)));
+        state.record(5300, android.os.PowerManager.THERMAL_STATUS_LIGHT);
+        assertEquals(0, state.level(5300));
+        state.record(5400, android.os.PowerManager.THERMAL_STATUS_CRITICAL);
+        assertEquals(30, RrAnimationStyle.maskRate(state.level(5400)));
+        state.record(5500, android.os.PowerManager.THERMAL_STATUS_NONE);
+        assertEquals(0, state.level(5500));
+    }
+
+    @Test
+    public void concurrentMasksNeverShareUniformsAndReturnedMasksCanBeReused() {
+        RrAnimationStyle.MaskPool pool = new RrAnimationStyle.MaskPool();
+        for (int style = RrAnimationStyle.PIXEL_DISSOLVE; style <= RrAnimationStyle.SLIM_RIBBON;
+                style++) {
+            android.graphics.RuntimeShader first = pool.acquire(style, 0xff0000ff);
+            android.graphics.RuntimeShader second = pool.acquire(style, 0xffff0000);
+            assertTrue(first != second);
+            first.setFloatUniform("size", 320f, 64f);
+            first.setFloatUniform("visibility", .5f);
+            android.graphics.RenderEffect.createRuntimeShaderEffect(first, "page");
+            pool.recycleWindow(style, first);
+            assertTrue(first == pool.acquire(style, 0xffffff00));
         }
     }
 

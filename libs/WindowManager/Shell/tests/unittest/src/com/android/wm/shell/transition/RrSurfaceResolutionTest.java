@@ -24,6 +24,21 @@ public class RrSurfaceResolutionTest {
     }
 
     @Test
+    public void temporaryThermalCeilingAlsoAppliesToFlagships() {
+        for (boolean flagship : new boolean[] {true, false}) {
+            RrSurfaceResolution.Profile p = new RrSurfaceResolution.Profile(false, flagship);
+            int[] widths = {1000, 850, 700, 550};
+            for (int heat = 1; heat <= 3; heat++) {
+                RrSurfaceResolution.Plan plan = p.plan(1000, 2000, heat);
+                assertEquals(widths[heat], plan.width, 1);
+                plan.report(slowFrames());
+                plan.report(slowFrames());
+                assertFalse(p.plan(1000, 2000).isScaled());
+            }
+        }
+    }
+
+    @Test
     public void normalPhoneAndTabletStartAtFullQuality() {
         RrSurfaceResolution.Profile profile = new RrSurfaceResolution.Profile(false, false);
         assertFalse(profile.plan(1080, 2404).isScaled());
