@@ -10,6 +10,7 @@ import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.internal.util.catalyxx.GlassLook
 import com.android.internal.util.catalyxx.GlassSettings
 import com.android.systemui.rr.island.render.IslandTint
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -62,9 +63,11 @@ class IslandGlass(private val context: Context) {
                 it,
                 if (nowRimmed) PILL_LIQUID else PILL_FROSTED,
                 tint,
-                if (nowRimmed) PILL_RIM_DP * density else 0f,
-                if (nowRimmed) (it.rimLight * rimBoost).coerceIn(0f, 2f) else 0f,
+                rimmed = nowRimmed,
+                rim = if (nowRimmed) PILL_RIM_DP * density else MIN_FROSTED_RIM_DP * density,
+                rimLight = if (nowRimmed) (it.rimLight * rimBoost).coerceIn(0f, 2f) else 0f,
                 shadow = false,
+                minSmokeAlpha = PILL_MIN_SMOKE_ALPHA,
             )
         }
         val card = base?.let {
@@ -72,9 +75,11 @@ class IslandGlass(private val context: Context) {
                 it,
                 if (nowRimmed) CARD_LIQUID else CARD_FROSTED,
                 tint,
-                if (nowRimmed) it.rimWidth else 0f,
-                if (nowRimmed) (it.rimLight * rimBoost).coerceIn(0f, 2f) else 0f,
+                rimmed = nowRimmed,
+                rim = if (nowRimmed) it.rimWidth else MIN_FROSTED_RIM_DP * density,
+                rimLight = if (nowRimmed) (it.rimLight * rimBoost).coerceIn(0f, 2f) else 0f,
                 shadow = true,
+                minSmokeAlpha = CARD_MIN_SMOKE_ALPHA,
             )
         }
         val scale = GlassSettings.blurScale(resolver, GlassSettings.PLACE_ISLAND)
@@ -155,26 +160,40 @@ class IslandGlass(private val context: Context) {
         look: GlassLook,
         dark: Int,
         tint: Int,
+        rimmed: Boolean,
         rim: Float,
         rimLight: Float,
         shadow: Boolean,
+        minSmokeAlpha: Int,
     ) = GlassLook(
-        min(look.rimWidth, rim),
-        look.bend,
-        look.frost,
-        rimLight,
-        look.dispersion,
-        if (shadow) look.shadow else 0f,
+        // SurfaceFlinger only runs the adaptive-smoke glass shader while rimWidth > 0.
+        // Rimless frosted glass keeps a minimal rimWidth with bend/light/dispersion/shadow
+        // zeroed so it stays flat while still smoking up over white backgrounds.
+        min(look.rimWidth, rim).coerceAtLeast(1f),
+        if (rimmed) look.bend else 0f,
+        if (rimmed) look.frost else 1f,
+        if (rimmed) rimLight else 0f,
+        if (rimmed) look.dispersion else 0f,
+        if (rimmed && shadow) look.shadow else 0f,
         GlassSettings.tintColor(context, GlassSettings.COLOR_ANDROID, tint, dark),
-        look.tintOverLight,
+        ensureSmoke(look.tintOverLight, minSmokeAlpha),
         if (look.adaptPoint > 0f) look.adaptPoint else GlassSettings.DEFAULT_SWITCH_POINT / 100f,
-        look.lensEdge,
+        if (rimmed) look.lensEdge else false,
     )
+
+    private fun ensureSmoke(color: Int, minAlpha: Int): Int {
+        val alpha = max(Color.alpha(color), minAlpha)
+        return (alpha shl 24) or (color and 0x00FFFFFF)
+    }
 
     companion object {
         private const val PILL_BLUR_DP = 15f
         private const val CARD_BLUR_DP = 24f
         private const val PILL_RIM_DP = 5f
+        private const val MIN_FROSTED_RIM_DP = GlassSettings.MIN_RIM_WIDTH.toFloat()
+
+        private const val PILL_MIN_SMOKE_ALPHA = 0xA8
+        private const val CARD_MIN_SMOKE_ALPHA = 0xB4
 
         private const val PILL_LIQUID = 0x52180E12
         private const val PILL_FROSTED = 0x75180E12
