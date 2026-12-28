@@ -17,6 +17,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.database.ContentObserver;
+import android.graphics.Color;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
 import android.os.Handler;
@@ -73,6 +74,11 @@ public final class RrAnimationStyle {
 
     private static final OvershootInterpolator BOUNCE_INTERPOLATOR =
             new OvershootInterpolator(1.2f);
+
+    private static final int[] ACCENT_TONES = {
+            android.R.color.system_accent1_100, android.R.color.system_accent1_200,
+            android.R.color.system_accent1_300, android.R.color.system_accent1_400,
+            android.R.color.system_accent1_500, android.R.color.system_accent1_600};
 
     private static final String[] KEYS = {ENABLED, WINDOW, WINDOW_EXIT, WINDOW_SPEED, TOAST_IN,
             TOAST_OUT, TOAST_SPEED, POWER_IN, POWER_OUT, POWER_SPEED, POWER_ACTION};
@@ -237,11 +243,12 @@ public final class RrAnimationStyle {
     }
 
     /** Sample the front and folded back of the same page along a moving curved crease. */
-    public static android.graphics.RuntimeShader liquidPeelMask() {
-        return new android.graphics.RuntimeShader(
+    public static android.graphics.RuntimeShader liquidPeelMask(int accent) {
+        android.graphics.RuntimeShader mask = new android.graphics.RuntimeShader(
                 "uniform shader page; "
                 + "uniform float2 size; "
                 + "uniform float visibility; "
+                + "layout(color) uniform half4 accent; "
                 + "float bell(float v) { return exp(-v*v); } "
                 + "half4 main(float2 xy) { "
                 + "    if (visibility >= 1.) return page.eval(xy); "
@@ -268,7 +275,7 @@ public final class RrAnimationStyle {
                 + "        half4 under = page.eval(xy + n*(.019*unit)); "
                 + "        float reflection = exp(-9.*abs(r-.54-.16*sin(3.6*z+6.*t))); "
                 + "        float gloss = .17*reflection + shine + .4*bell(edge*300.) + .09*bell((r-.2)*4.); "
-                + "        half3 tint = half3(.937, .51, .678); "
+                + "        half3 tint = mix(accent.rgb, half3(1.), .42); "
                 + "        half3 glass = .32*sheet.rgb + sheet.a*(.51*tint + .17*under.rgb); "
                 + "        half3 rgb = glass*(.74+.25*bell((r-.48)*2.6)) + sheet.a*gloss; "
                 + "        return half4(min(rgb, half3(sheet.a)), sheet.a); "
@@ -278,11 +285,24 @@ public final class RrAnimationStyle {
                 + "    float shade = (1.-.34*bend*bend*bend)*(1.-.36*exp(edge*22.5)); "
                 + "    return half4(min(half3(front.a), front.rgb*shade + front.a*shine), front.a); "
                 + "}");
+        mask.setColorUniform("accent", accent);
+        return mask;
     }
 
-    /** Same system palette tone that seeds Remixer's artwork. Read once for each run. */
-    public static int gravityAccent(Context context) {
-        return context.getColor(android.R.color.system_accent1_500);
+    public static int accent(Context context) {
+        final float[] hsv = new float[3];
+        int best = Color.WHITE;
+        float score = -1f;
+        for (int id : ACCENT_TONES) {
+            final int color = context.getColor(id);
+            Color.colorToHSV(color, hsv);
+            final float vivid = hsv[1] * hsv[2] + 0.2f * hsv[2];
+            if (vivid > score) {
+                score = vivid;
+                best = color;
+            }
+        }
+        return best;
     }
 
     /** Inverse radial mapping keeps the opening and closing paths reversible. */
@@ -692,10 +712,10 @@ public final class RrAnimationStyle {
         switch (style) {
             case PIXEL_DISSOLVE: return pixelMask();
             case FRACTURE: return viewFractureMask();
-            case LIQUID_PEEL: return liquidPeelMask();
         }
-        int accent = gravityAccent(view.getContext());
+        int accent = accent(view.getContext());
         switch (style) {
+            case LIQUID_PEEL: return liquidPeelMask(accent);
             case GRAVITY_WELL: return gravityWellMask(accent);
             case PRISM_SHIFT: return prismShiftMask(accent);
             case DOMINO: return dominoMask(accent);

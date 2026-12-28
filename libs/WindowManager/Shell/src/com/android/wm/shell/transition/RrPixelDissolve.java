@@ -235,7 +235,7 @@ final class RrPixelDissolve extends AlphaAnimation {
                 return;
             }
             if (mStyle == RrAnimationStyle.FRACTURE) {
-                mFracture = new RrFracture(page);
+                mFracture = new RrFracture(page, mAccent);
             } else {
                 if (mStyle == RrAnimationStyle.TIME_ECHO) {
                     mMask = RrAnimationStyle.timeEchoMask(mAccent);
@@ -248,7 +248,7 @@ final class RrPixelDissolve extends AlphaAnimation {
                 } else if (mStyle == RrAnimationStyle.GRAVITY_WELL) {
                     mMask = RrAnimationStyle.gravityWellMask(mAccent);
                 } else if (mStyle == RrAnimationStyle.LIQUID_PEEL) {
-                    mMask = RrAnimationStyle.liquidPeelMask();
+                    mMask = RrAnimationStyle.liquidPeelMask(mAccent);
                 } else {
                     mMask = RrAnimationStyle.pixelMask();
                 }
