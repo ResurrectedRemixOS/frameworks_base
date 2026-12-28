@@ -55,6 +55,7 @@ constructor(
 ) : ConfigurationController.ConfigurationListener, CoreStartable {
 
     private var remoteInputActive = false
+    private var qsLocked = false
     private var isLandscape: Boolean
     private var shouldUseSplitNotificationShade: Boolean =
         if (SceneContainerFlag.isEnabled) shadeModeInteractor.shadeMode.value is ShadeMode.Split
@@ -66,16 +67,16 @@ constructor(
         configController.addCallback(this)
         keyguardStateController.addCallback(
             object : KeyguardStateController.Callback {
-                override fun onKeyguardShowingChanged() = recomputeDisableFlags()
+                override fun onKeyguardShowingChanged() = updateQsLocked()
 
-                override fun onUnlockedChanged() = recomputeDisableFlags()
+                override fun onUnlockedChanged() = updateQsLocked()
             }
         )
         context.contentResolver.registerContentObserver(
             Settings.Secure.getUriFor(SecureLockscreen.QS_DISABLED),
             false,
             object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean) = recomputeDisableFlags()
+                override fun onChange(selfChange: Boolean) = updateQsLocked()
             },
             UserHandle.USER_ALL,
         )
@@ -102,13 +103,19 @@ constructor(
             mutableState = state or StatusBarManager.DISABLE2_QUICK_SETTINGS
         }
         // QS only, so lockscreen notifications still expand
-        if (
-            !keyguardStateController.isUnlocked &&
-                SecureLockscreen.isEnabled(context, SecureLockscreen.QS_DISABLED)
-        ) {
+        qsLocked = isQsLocked()
+        if (qsLocked) {
             mutableState = mutableState or StatusBarManager.DISABLE2_QUICK_SETTINGS
         }
         return mutableState
+    }
+
+    private fun isQsLocked() =
+        !keyguardStateController.isUnlocked &&
+            SecureLockscreen.isEnabled(context, SecureLockscreen.QS_DISABLED)
+
+    private fun updateQsLocked() {
+        if (isQsLocked() != qsLocked) recomputeDisableFlags()
     }
 
     fun setRemoteInputActive(active: Boolean) {
