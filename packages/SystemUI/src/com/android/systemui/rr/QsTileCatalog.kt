@@ -31,19 +31,16 @@ constructor(
     override fun start() {
         bgExecutor.execute {
             val catalog =
-                stockTilesRepository.stockTiles.joinToString(",") { tile ->
-                    val spec = tile.spec
-                    val label =
-                        if (qsTileConfigProvider.hasConfig(spec)) {
-                            qsTileConfigProvider.getConfig(spec).uiConfig.labelRes
-                        } else {
-                            Resources.ID_NULL
-                        }
-                    val name =
-                        if (label == Resources.ID_NULL) ""
-                        else context.resources.getResourceEntryName(label)
-                    "$spec:$name"
-                }
+                stockTilesRepository.stockTiles
+                    .map { it.spec }
+                    .filter(qsTileConfigProvider::hasConfig)
+                    .joinToString(",") { spec ->
+                        val label = qsTileConfigProvider.getConfig(spec).uiConfig.labelRes
+                        val name =
+                            if (label == Resources.ID_NULL) ""
+                            else context.resources.getResourceEntryName(label)
+                        "$spec:$name"
+                    }
             val resolver = context.contentResolver
             if (catalog != Settings.Secure.getString(resolver, SecureLockscreen.TILE_CATALOG_KEY)) {
                 Settings.Secure.putString(resolver, SecureLockscreen.TILE_CATALOG_KEY, catalog)
