@@ -121,7 +121,13 @@ constructor(
         page = next
         settle?.cancel()
         settle = null
-        if (animate && ValueAnimator.areAnimatorsEnabled() && isAttachedToWindow && isShown) {
+        if (
+            animate &&
+                offset != next.toFloat() &&
+                ValueAnimator.areAnimatorsEnabled() &&
+                isAttachedToWindow &&
+                isShown
+        ) {
             settle =
                 ValueAnimator.ofFloat(offset, next.toFloat()).apply {
                     duration = SETTLE_MS
@@ -335,7 +341,7 @@ constructor(
         velocity?.addMovement(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_MOVE ->
-                if (dragging || swipeStarts(ev)) {
+                if ((dragging || swipeStarts(ev)) && pageCount > 1) {
                     val dx = (if (isRtl) downX - ev.x else ev.x - downX) / stride()
                     val raw = dragFrom - dx
                     val last = pageCount - 1f
@@ -359,9 +365,10 @@ constructor(
         downX = ev.x
         downY = ev.y
         dragFrom = offset
-        slider = tileAt(ev.x, ev.y)?.takeIf { it.isSlider }
+        val tile = tileAt(ev.x, ev.y)
+        slider = tile?.takeIf { it.isSlider }
         slider?.slides = pageCount == 1
-        swipeable = interactive && pageCount > 1
+        swipeable = interactive && (pageCount > 1 || (tile != null && !tile.isSlider))
         if (swipeable) velocity = VelocityTracker.obtain().also { it.addMovement(ev) }
     }
 
@@ -391,7 +398,7 @@ constructor(
         dragging = true
         settle?.cancel()
         dragFrom = offset
-        parent?.requestDisallowInterceptTouchEvent(true)
+        if (pageCount > 1) parent?.requestDisallowInterceptTouchEvent(true)
         return true
     }
 
