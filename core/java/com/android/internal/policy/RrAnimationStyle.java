@@ -20,6 +20,7 @@ import android.database.ContentObserver;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
 import android.os.Handler;
+import android.os.PowerManager;
 import android.os.UserHandle;
 import android.provider.Settings;
 import android.view.View;
@@ -111,12 +112,14 @@ public final class RrAnimationStyle {
                 app.getContentResolver().registerContentObserver(Settings.Secure.getUriFor(key),
                         false, observer, UserHandle.USER_ALL);
             }
+            final IntentFilter filter = new IntentFilter(Intent.ACTION_USER_SWITCHED);
+            filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
             app.registerReceiver(new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context receiver, Intent intent) {
                     reload.run();
                 }
-            }, new IntentFilter(Intent.ACTION_USER_SWITCHED), null, handler);
+            }, filter, null, handler);
             reload.run();
         });
     }
@@ -124,7 +127,8 @@ public final class RrAnimationStyle {
     private static int[] load(Context context) {
         final ContentResolver resolver = context.getContentResolver();
         final int[] values = new int[KEYS.length];
-        if (Settings.Secure.getIntForUser(resolver, ENABLED, 0, UserHandle.USER_CURRENT) != 1) {
+        if (Settings.Secure.getIntForUser(resolver, ENABLED, 0, UserHandle.USER_CURRENT) != 1
+                || isPowerSave(context)) {
             return values;
         }
         values[0] = 1;
@@ -166,7 +170,11 @@ public final class RrAnimationStyle {
         final int[] watched = sWatched;
         if (watched != null) return watched[0] == 1;
         return Settings.Secure.getIntForUser(context.getContentResolver(), ENABLED, 0,
-                context.getUserId()) == 1;
+                context.getUserId()) == 1 && !isPowerSave(context);
+    }
+
+    private static boolean isPowerSave(Context context) {
+        return context.getSystemService(PowerManager.class).isPowerSaveMode();
     }
 
     /** Effective style for every runtime consumer. Previews use configuredStyle instead. */
