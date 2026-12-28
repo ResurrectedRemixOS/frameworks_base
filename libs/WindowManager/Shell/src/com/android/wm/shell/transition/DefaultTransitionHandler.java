@@ -1141,7 +1141,8 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
 
     @Nullable
     RrHomeTransition getSelectedRrHomeTransition(TransitionInfo info) {
-        if (mTransitionAnimationScaleSetting == 0f || isAnimationsDisabledForAnyDisplay(info)
+        if (!RrAnimationStyle.isEnabled(mContext) || mTransitionAnimationScaleSetting == 0f
+                || isAnimationsDisabledForAnyDisplay(info)
                 || TransitionUtil.isAllNoAnimation(info) || TransitionUtil.isAllStationary(info)
                 || TransitionUtil.isDreamTransition(info)) return null;
         RrHomeTransition home = RrHomeTransition.find(info, this::isRrAppOption);
