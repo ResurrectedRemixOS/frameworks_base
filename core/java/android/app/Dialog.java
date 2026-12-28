@@ -16,6 +16,9 @@
 
 package android.app;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.annotation.CallSuper;
 import android.annotation.DrawableRes;
 import android.annotation.IdRes;
@@ -67,6 +70,7 @@ import android.window.WindowOnBackInvokedDispatcher;
 import com.android.internal.R;
 import com.android.internal.app.WindowDecorActionBar;
 import com.android.internal.policy.PhoneWindow;
+import com.android.internal.policy.RrAnimationStyle;
 
 import java.lang.ref.WeakReference;
 
@@ -156,6 +160,24 @@ public class Dialog implements DialogInterface, Window.Callback,
 
     /** A {@link Runnable} to run instead of dismissing when {@link #dismiss()} is called. */
     private Runnable mDismissOverride;
+    // Explicit calls (even 0 or the platform style) take precedence over the theme.
+    private static final class DialogWindow extends PhoneWindow {
+        boolean mExplicitAnimations;
+
+        DialogWindow(Context context) {
+            super(context);
+        }
+
+        @Override
+        public void setWindowAnimations(int resId) {
+            mExplicitAnimations = true;
+            super.setWindowAnimations(resId);
+        }
+    }
+
+    private Animator mRrAnimator;
+    private boolean mRrClosing;
+    private int mRrOriginalStyle, mRrWindowStyle, mRrExit, mRrSpeed;
     private OnBackInvokedCallback mDefaultBackCallback;
 
     /**
@@ -205,7 +227,7 @@ public class Dialog implements DialogInterface, Window.Callback,
 
         mWindowManager = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
 
-        final Window w = new PhoneWindow(mContext);
+        final Window w = new DialogWindow(mContext);
         mWindow = w;
         w.setCallback(this);
         w.setOnWindowDismissedCallback(this);
@@ -309,6 +331,10 @@ public class Dialog implements DialogInterface, Window.Callback,
      * that in {@link #onStart}.
      */
     public void show() {
+        if (mRrClosing) {
+            cancelRrAnimation();
+            finishRrDismiss();
+        }
         if (mShowing) {
             if (mDecor != null) {
                 if (mWindow.hasFeature(Window.FEATURE_ACTION_BAR)) {
@@ -349,14 +375,20 @@ public class Dialog implements DialogInterface, Window.Callback,
             restoreSoftInputMode = true;
         }
 
-        mWindowManager.addView(mDecor, l);
+        final int enter = prepareRrDialog(l);
+        try {
+            mWindowManager.addView(mDecor, l);
+        } catch (RuntimeException e) {
+            restoreRrStyle();
+            throw e;
+        }
         if (restoreSoftInputMode) {
             l.softInputMode &=
                     ~WindowManager.LayoutParams.SOFT_INPUT_IS_FORWARD_NAVIGATION;
         }
 
         mShowing = true;
-
+        if (enter != RrAnimationStyle.DEFAULT) startRrAnimation(enter, true);
         sendShowMessage();
     }
     
@@ -364,6 +396,12 @@ public class Dialog implements DialogInterface, Window.Callback,
      * Hide the dialog, but do not dismiss it.
      */
     public void hide() {
+        if (mRrClosing) {
+            cancelRrAnimation();
+            finishRrDismiss();
+            return;
+        }
+        cancelRrAnimation();
         if (mDecor != null) {
             mDecor.setVisibility(View.GONE);
         }
@@ -400,12 +438,129 @@ public class Dialog implements DialogInterface, Window.Callback,
             return;
         }
 
+        if (mRrClosing) {
+            Activity owner = rrDialogOwner();
+            if (owner != null && !owner.isDestroyed() && !owner.isFinishing()
+                    && !owner.isChangingConfigurations()) return;
+            cancelRrAnimation();
+            finishRrDismiss();
+            return;
+        }
+        cancelRrAnimation();
+        if (mRrExit != RrAnimationStyle.DEFAULT && mDecor.isAttachedToWindow()
+                && mDecor.isShown() && mDecor.isLaidOut()
+                && mWindow.getAttributes().windowAnimations == mRrWindowStyle
+                && canAnimateRrDialog(mWindow.getAttributes())) {
+            startRrAnimation(mRrExit, false);
+            return;
+        }
+        finishRrDismiss();
+    }
+
+    private boolean canAnimateRrDialog(WindowManager.LayoutParams attrs) {
+        if (!(mWindow instanceof DialogWindow) || ((DialogWindow) mWindow).mExplicitAnimations
+                || !mWindow.isFloating() || mDismissOverride != null
+                || (attrs.gravity & Gravity.VERTICAL_GRAVITY_MASK) != Gravity.CENTER_VERTICAL
+                || !ValueAnimator.areAnimatorsEnabled()
+                || (attrs.type != WindowManager.LayoutParams.TYPE_APPLICATION
+                    && attrs.type != WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
+                || (attrs.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0
+                || (attrs.width == WindowManager.LayoutParams.MATCH_PARENT
+                    && attrs.height == WindowManager.LayoutParams.MATCH_PARENT)
+                || mDecor.getAnimation() != null || mDecor.hasTransientState()
+                || mDecor.getAlpha() != 1f || !mDecor.getMatrix().isIdentity()
+                || mDecor.getTransitionName() != null) {
+            return false;
+        }
+        View content = mDecor.findViewById(android.R.id.content);
+        if (content != null && (content.getAnimation() != null || content.hasTransientState()
+                || !content.getMatrix().isIdentity() || content.getAlpha() != 1f)) return false;
+        Activity owner = rrDialogOwner();
+        return owner != null && !owner.isFinishing() && !owner.isDestroyed()
+                && !owner.isChangingConfigurations();
+    }
+
+    // Snapshot the pair for this showing only. Never infer eligibility from an app style's
+    // parent, or replace an explicit zero, a sheet, a popup or a system overlay.
+    private int prepareRrDialog(WindowManager.LayoutParams attrs) {
+        final int original = attrs.windowAnimations;
+        final boolean material = original == com.android.internal.R.style.Animation_Material_Dialog;
+        if ((!material && original != android.R.style.Animation_Dialog)
+                || !canAnimateRrDialog(attrs)) return RrAnimationStyle.DEFAULT;
+
+        final int user = mContext.getUserId();
+        final int enter, exit;
         try {
-            mWindowManager.removeViewImmediate(mDecor);
+            if (!RrAnimationStyle.active(mContext, RrAnimationStyle.DIALOG_IN, user)) {
+                return RrAnimationStyle.DEFAULT;
+            }
+            enter = RrAnimationStyle.configuredStyle(mContext, RrAnimationStyle.DIALOG_IN, user);
+            exit = RrAnimationStyle.configuredStyle(mContext, RrAnimationStyle.DIALOG_OUT, user);
+            if (enter == 0 && exit == 0) return RrAnimationStyle.DEFAULT;
+            mRrSpeed = RrAnimationStyle.speed(mContext, RrAnimationStyle.DIALOG_SPEED, user);
+        } catch (SecurityException e) {
+            return RrAnimationStyle.DEFAULT;
+        }
+        mRrOriginalStyle = original;
+        mRrExit = exit;
+        if (enter == 0) {
+            mRrWindowStyle = material ? com.android.internal.R.style.RrDialogMaterialEnter
+                    : com.android.internal.R.style.RrDialogLegacyEnter;
+        } else if (exit == 0) {
+            mRrWindowStyle = material ? com.android.internal.R.style.RrDialogMaterialExit
+                    : com.android.internal.R.style.RrDialogLegacyExit;
+        } else {
+            mRrWindowStyle = 0;
+        }
+        attrs.windowAnimations = mRrWindowStyle;
+        return enter;
+    }
+
+    private void restoreRrStyle() {
+        WindowManager.LayoutParams attrs = mWindow.getAttributes();
+        if (mRrOriginalStyle != 0 && attrs.windowAnimations == mRrWindowStyle) {
+            attrs.windowAnimations = mRrOriginalStyle;
+        }
+        mRrOriginalStyle = mRrExit = mRrWindowStyle = 0;
+    }
+
+    private void cancelRrAnimation() {
+        Animator running = mRrAnimator;
+        if (running == null) return;
+        mRrAnimator = null;
+        mRrClosing = false;
+        running.cancel();
+        RrAnimationStyle.applyViewProgress(mDecor, RrAnimationStyle.FADE, 1f, true, 0);
+    }
+
+    private void startRrAnimation(int style, boolean enter) {
+        final View target = mDecor;
+        final int base = enter ? RrAnimationStyle.DIALOG_ENTER_MS : RrAnimationStyle.DIALOG_EXIT_MS;
+        mRrClosing = !enter;
+        mRrAnimator = RrAnimationStyle.viewAnimator(target, style, enter,
+                RrAnimationStyle.duration(base, mRrSpeed),
+                64f * target.getResources().getDisplayMetrics().density);
+        mRrAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (animation != mRrAnimator) return;
+                mRrAnimator = null;
+                mRrClosing = false;
+                RrAnimationStyle.applyViewProgress(target, RrAnimationStyle.FADE, 1f, true, 0);
+                if (!enter && mDecor == target && mShowing) finishRrDismiss();
+            }
+        });
+        mRrAnimator.start();
+    }
+
+    private void finishRrDismiss() {
+        try {
+            if (mDecor.getParent() != null) mWindowManager.removeViewImmediate(mDecor);
         } finally {
             if (mActionMode != null) {
                 mActionMode.finish();
             }
+            restoreRrStyle();
             mDecor = null;
             mWindow.closeAllPanels();
             onStop();
@@ -858,6 +1013,12 @@ public class Dialog implements DialogInterface, Window.Callback,
     @Override
     public void onWindowAttributesChanged(WindowManager.LayoutParams params) {
         if (mDecor != null) {
+            if (mRrOriginalStyle != 0 && !mRrClosing
+                    && (params.windowAnimations != mRrWindowStyle
+                        || ((DialogWindow) mWindow).mExplicitAnimations)) {
+                cancelRrAnimation();
+                mRrOriginalStyle = mRrExit = mRrWindowStyle = 0;
+            }
             mWindowManager.updateViewLayout(mDecor, params);
         }
     }
@@ -895,6 +1056,7 @@ public class Dialog implements DialogInterface, Window.Callback,
      */
     @Override
     public boolean dispatchKeyEvent(@NonNull KeyEvent event) {
+        if (mRrClosing) return true;
         if ((mOnKeyListener != null) && (mOnKeyListener.onKey(this, event.getKeyCode(), event))) {
             return true;
         }
@@ -934,6 +1096,7 @@ public class Dialog implements DialogInterface, Window.Callback,
      */
     @Override
     public boolean dispatchTouchEvent(@NonNull MotionEvent ev) {
+        if (mRrClosing) return true;
         if (mWindow.superDispatchTouchEvent(ev)) {
             return true;
         }
@@ -1241,6 +1404,11 @@ public class Dialog implements DialogInterface, Window.Callback,
      * @return The activity associated with this dialog, or null if there is no associated activity.
      */
     private ComponentName getAssociatedActivity() {
+        Activity activity = rrDialogOwner();
+        return activity == null ? null : activity.getComponentName();
+    }
+
+    private Activity rrDialogOwner() {
         Activity activity = mOwnerActivity;
         Context context = getContext();
         while (activity == null && context != null) {
@@ -1252,7 +1420,7 @@ public class Dialog implements DialogInterface, Window.Callback,
                         null;                                         // done
             }
         }
-        return activity == null ? null : activity.getComponentName();
+        return activity;
     }
 
 

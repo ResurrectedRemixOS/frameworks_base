@@ -147,6 +147,10 @@ public class ToastUI implements
                     mNotificationManager, packageName);
             // Set as trusted overlay so touches can pass through toasts
             mPresenter.getLayoutParams().setTrustedOverlay();
+            if (mToast.usesViewMask()) {
+                mPresenter.getLayoutParams().flags |=
+                        android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
+            }
             mToastLogger.logOnShowToast(uid, packageName, text.toString(), token.toString());
             mPresenter.show(mToast.getView(), token, windowToken, duration, mToast.getGravity(),
                     mToast.getXOffset(), mToast.getYOffset(), mToast.getHorizontalMargin(),
@@ -180,6 +184,10 @@ public class ToastUI implements
 
     @MainThread
     private void hideCurrentToast(Runnable runnable) {
+        if (mToast.hasRrAnimation() && mToast.getInAnimation() != null
+                && mToast.getInAnimation().isStarted()) {
+            mToast.getInAnimation().end();
+        }
         if (mToast.getOutAnimation() != null) {
             Animator animator = mToast.getOutAnimation();
             mToastOutAnimatorListener = new ToastOutAnimatorListener(mPresenter, mCallback,

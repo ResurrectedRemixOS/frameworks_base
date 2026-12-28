@@ -28,12 +28,15 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.IBinder;
+import android.os.UserHandle;
+import android.provider.Settings;
 import android.view.SurfaceControl;
 import android.window.TransitionInfo;
 import android.window.TransitionRequestInfo;
 import android.window.WindowContainerTransaction;
 
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.internal.policy.RrAnimationStyle;
 import com.android.wm.shell.common.pip.PipBoundsState;
 import com.android.wm.shell.common.pip.PipDisplayLayoutState;
 import com.android.wm.shell.pip2.PipSurfaceTransactionHelper;
@@ -164,11 +167,23 @@ public class PipRemoveHandler implements Transitions.TransitionHandler,
         startTransaction.setWindowCrop(pipChange.getLeash(),
                 startBounds.width(), startBounds.height());
         finishTransaction.setAlpha(pipChange.getLeash(), 0f);
-        if (mPendingRemoveWithFadeout) {
+        final boolean rrDismiss = info.getType() == TRANSIT_REMOVE_PIP
+                && RrAnimationStyle.style(mContext, RrAnimationStyle.WINDOW_EXIT,
+                        UserHandle.USER_CURRENT) != RrAnimationStyle.DEFAULT
+                && Settings.Global.getFloat(mContext.getContentResolver(),
+                        Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) != 0f;
+        if (mPendingRemoveWithFadeout || rrDismiss) {
             mPendingRemoveWithFadeout = false;
             PipAlphaAnimator animator = mPipAlphaAnimatorSupplier.get(
                     mContext, mSurfaceTransactionHelper, pipChange.getLeash(),
                     startTransaction, finishTransaction, PipAlphaAnimator.FADE_OUT);
+            if (rrDismiss) {
+                // Keep the real video surface and its PiP corners; never snapshot PiP content.
+                animator.setDuration(RrAnimationStyle.duration(300,
+                        RrAnimationStyle.speed(mContext, RrAnimationStyle.WINDOW_SPEED,
+                                UserHandle.USER_CURRENT)));
+                animator.setInterpolator(new android.view.animation.AccelerateInterpolator());
+            }
             animator.setAnimationEndCallback(() -> {
                 mPipInteractionHandler.end();
                 finishCallback.run();

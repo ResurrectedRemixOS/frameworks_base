@@ -62,6 +62,7 @@ import android.view.animation.AlphaAnimation;
 import android.view.animation.Animation;
 import android.view.animation.AnimationUtils;
 
+import com.android.internal.policy.RrAnimationStyle;
 import com.android.internal.protolog.ProtoLog;
 import com.android.internal.protolog.common.LogLevel;
 import com.android.server.policy.WindowManagerPolicy;
@@ -546,6 +547,24 @@ class WindowStateAnimator {
                 if (attr >= 0) {
                     a = mWin.mDisplayContent.mTransitionAnimation.loadAnimationAttr(
                             mWin.mAttrs, attr);
+                    // Dialog owns its own decor animation. Never replace the remaining
+                    // native direction or an app's explicit dialog style with Window effects.
+                    if (a != null && mWin.mActivityRecord != null
+                            && mAttrType != LayoutParams.TYPE_APPLICATION
+                            && mAttrType != LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG
+                            && mAttrType != TYPE_BASE_APPLICATION
+                            && mAttrType != TYPE_APPLICATION_STARTING
+                            && mAttrType >= LayoutParams.FIRST_APPLICATION_WINDOW
+                            && mAttrType <= LayoutParams.LAST_SUB_WINDOW
+                            && (mWin.mAttrs.windowAnimations >>> 24) == 0x01) {
+                        final int style = RrAnimationStyle.style(mContext,
+                                RrAnimationStyle.windowKey(isEntrance), mWin.mShowUserId);
+                        if (style != RrAnimationStyle.DEFAULT) {
+                            a = RrAnimationStyle.windowAnimation(style, isEntrance,
+                                    RrAnimationStyle.speed(mContext,
+                                            RrAnimationStyle.WINDOW_SPEED, mWin.mShowUserId));
+                        }
+                    }
                 }
             }
             if (ProtoLog.isEnabled(WM_DEBUG_ANIM, LogLevel.VERBOSE)) {
