@@ -40,6 +40,7 @@ import com.android.systemui.qs.QSSecurityFooterUtils
 import com.android.systemui.qs.footer.data.model.UserSwitcherStatusModel
 import com.android.systemui.qs.footer.data.repository.ForegroundServicesRepository
 import com.android.systemui.qs.footer.domain.model.SecurityButtonConfig
+import com.android.systemui.rr.SecureLockscreen
 import com.android.systemui.security.data.repository.SecurityRepository
 import com.android.systemui.shade.ShadeDisplayAware
 import com.android.systemui.statusbar.policy.DeviceProvisionedController
@@ -165,6 +166,22 @@ constructor(
         expandable: Expandable,
     ) {
         uiEventLogger.log(GlobalActionsEvent.GA_OPEN_QS)
+        if (SecureLockscreen.powerMenuNeedsUnlock(context)) {
+            activityStarter.dismissKeyguardThenExecute(
+                {
+                    globalActionsDialogLite.showDialog(
+                        /* keyguardShowing= */ false,
+                        /* isDeviceProvisioned= */ true,
+                        /* expandable= */ null,
+                        context.displayId,
+                    )
+                    false
+                },
+                /* cancel= */ null,
+                /* afterKeyguardGone= */ true,
+            )
+            return
+        }
         globalActionsDialogLite.showOrHideDialog(
             keyguardStateController.isShowing(),
             /* isDeviceProvisioned= */ true,
