@@ -63,6 +63,18 @@
         android:title="@string/quick_settings_camera_label" />
 
     <!-- nfc -->
+    <com.android.systemui.tuner.StatusBarSwitch
+        android:icon="@drawable/ic_statusbar_nfc"
+        android:key="nfc"
+        android:persistent="false"
+        android:title="@string/status_bar_nfc" />
+
+    <!-- location -->
+    <com.android.systemui.tuner.TunerSwitch
+        android:icon="@drawable/ic_statusbar_location"
+        android:key="enable_location_privacy_indicator"
+        android:title="@string/location_privacy_indicator_title"
+        sysui:defValue="true" />
     <!-- tty -->
     <!-- speakerphone -->
 
