@@ -40,10 +40,29 @@ class DepthClockPlane {
             R.id.clock_ls,
             ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL,
             ClockViewIds.LOCKSCREEN_CLOCK_VIEW_LARGE,
+            ClockViewIds.HOUR_DIGIT_PAIR,
+            ClockViewIds.MINUTE_DIGIT_PAIR,
+            ClockViewIds.HOUR_FIRST_DIGIT,
+            ClockViewIds.HOUR_SECOND_DIGIT,
+            ClockViewIds.MINUTE_FIRST_DIGIT,
+            ClockViewIds.MINUTE_SECOND_DIGIT,
+            ClockViewIds.TIME_FULL_FORMAT,
+            ClockViewIds.DATE_FORMAT,
+            ClockViewIds.WEATHER_CLOCK_TIME,
+            ClockViewIds.WEATHER_CLOCK_DATE,
+            ClockViewIds.WEATHER_CLOCK_ICON,
+            ClockViewIds.WEATHER_CLOCK_TEMP,
+            ClockViewIds.WEATHER_CLOCK_ALARM_DND,
             sharedR.id.date_smartspace_view_large,
+            sharedR.id.date_smartspace_view,
+            R.id.keyguard_slice_view,
         )
+    /** Views hidden when Depth owns the clock face, without scaling or shifting in Free framing. */
+    private val hideOnlyIds = intArrayOf(sharedR.id.bc_smartspace_view)
     private val views = arrayOfNulls<View>(ids.size)
     private val placed = Array(ids.size) { Placed() }
+    private val hideOnlyViews = arrayOfNulls<View>(hideOnlyIds.size)
+    private val hideOnlyHidden = BooleanArray(hideOnlyIds.size)
     private val matrix = Matrix()
     private val offset = FloatArray(2)
     private var root: ViewGroup? = null
@@ -78,6 +97,7 @@ class DepthClockPlane {
 
     fun detach() {
         for (i in views.indices) release(i)
+        for (i in hideOnlyViews.indices) releaseHideOnly(i)
         root = null
     }
 
@@ -140,6 +160,13 @@ class DepthClockPlane {
                 state.hidden = userHidden
             }
             place(view, state, root, width, scale, x, y)
+        }
+        for (i in hideOnlyIds.indices) {
+            val view = findHideOnly(root, i) ?: continue
+            if (hideOnlyHidden[i] != userHidden) {
+                view.transitionAlpha = if (userHidden) 0f else 1f
+                hideOnlyHidden[i] = userHidden
+            }
         }
         for (i in own.indices) {
             place(own[i], ownPlaced[i], root, width, scale, x + burnInX, y + burnInY)
@@ -224,5 +251,26 @@ class DepthClockPlane {
         }
         views[index] = null
         state.reset()
+    }
+
+    private fun findHideOnly(root: ViewGroup, index: Int): View? {
+        val cached = hideOnlyViews[index]
+        if (cached != null && cached.parent === root && cached.id == hideOnlyIds[index]) {
+            return cached
+        }
+        releaseHideOnly(index)
+        val found = root.findViewById<View>(hideOnlyIds[index]) ?: return null
+        hideOnlyViews[index] = found
+        hideOnlyHidden[index] = false
+        return found
+    }
+
+    private fun releaseHideOnly(index: Int) {
+        val view = hideOnlyViews[index] ?: return
+        if (hideOnlyHidden[index]) {
+            view.transitionAlpha = 1f
+        }
+        hideOnlyViews[index] = null
+        hideOnlyHidden[index] = false
     }
 }

@@ -122,15 +122,21 @@ constructor(
             setAlpha(getTargetClockFace(clock).views, 1F)
             setAlpha(getNonTargetClockFace(clock).views, 0F)
 
-            // Hide small clock when custom clock is enabled by setting alpha to 0
+            // Hide all stock clock views when custom clock is enabled
             val isCustomClockEnabled = Settings.Secure.getIntForUser(
                     context.contentResolver,
                     Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE,
                     0,
                     UserHandle.USER_CURRENT
             ) != 0
-            
+
             if (isCustomClockEnabled) {
+                setVisibility(clock.smallClock.layout.views, GONE)
+                setVisibility(clock.largeClock.layout.views, GONE)
+                setAlpha(clock.smallClock.layout.views, 0F)
+                setAlpha(clock.largeClock.layout.views, 0F)
+                setVisibility(ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL, GONE)
+                setVisibility(ClockViewIds.LOCKSCREEN_CLOCK_VIEW_LARGE, GONE)
                 setAlpha(ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL, 0F)
                 setAlpha(ClockViewIds.LOCKSCREEN_CLOCK_VIEW_LARGE, 0F)
             }

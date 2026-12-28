@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.stateIn
 interface KeyguardSmartspaceRepository {
     val bcSmartspaceVisibility: StateFlow<Int>
     val isWeatherEnabled: StateFlow<Boolean>
+    val isCustomClockEnabled: StateFlow<Boolean>
 
     fun setBcSmartspaceVisibility(visibility: Int)
 }
@@ -64,6 +65,19 @@ constructor(
                 started = SharingStarted.WhileSubscribed(),
                 initialValue = getLockscreenWeatherEnabled()
             )
+    override val isCustomClockEnabled: StateFlow<Boolean> =
+        secureSettings
+            .observerFlow(
+                names = arrayOf(Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE),
+                userId = UserHandle.USER_ALL,
+            )
+            .onStart { emit(Unit) }
+            .map { getCustomClockEnabled() }
+            .stateIn(
+                scope = applicationScope,
+                started = SharingStarted.WhileSubscribed(),
+                initialValue = getCustomClockEnabled(),
+            )
 
     override fun setBcSmartspaceVisibility(visibility: Int) {
         _bcSmartspaceVisibility.value = visibility
@@ -75,5 +89,13 @@ constructor(
             1,
             userTracker.userId
         ) == 1
+    }
+
+    private fun getCustomClockEnabled(): Boolean {
+        return secureSettings.getIntForUser(
+            Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE,
+            0,
+            userTracker.userId,
+        ) != 0
     }
 }

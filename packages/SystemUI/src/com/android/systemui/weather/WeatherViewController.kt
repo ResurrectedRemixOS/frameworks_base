@@ -72,7 +72,11 @@ class WeatherViewController(
         listOf(LOCKSCREEN_WEATHER_ENABLED, LOCKSCREEN_WEATHER_LOCATION, LOCKSCREEN_WEATHER_TEXT,
             LOCKSCREEN_WEATHER_WIND_INFO, LOCKSCREEN_WEATHER_HUMIDITY_INFO)
             .map(Settings.System::getUriFor)
-            .plus(Settings.Secure.getUriFor(CUSTOM_CLOCK_WEATHER))
+            .plus(listOf(
+                Settings.Secure.getUriFor(CUSTOM_CLOCK_WEATHER),
+                Settings.Secure.getUriFor(Settings.Secure.LOCK_SCREEN_WEATHER_ENABLED),
+                Settings.Secure.getUriFor(Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE),
+            ))
             .forEach { resolver.registerContentObserver(it, false, observer, UserHandle.USER_ALL) }
         trySend(getWeatherSettings())
         awaitClose { resolver.unregisterContentObserver(observer) }
@@ -93,6 +97,8 @@ class WeatherViewController(
         showWindInfo = getSystemSetting(LOCKSCREEN_WEATHER_WIND_INFO),
         showHumidityInfo = getSystemSetting(LOCKSCREEN_WEATHER_HUMIDITY_INFO),
         customClockWeather = getSecureSetting(CUSTOM_CLOCK_WEATHER, defaultValue = 1),
+        smartspaceWeatherEnabled = getSecureSetting(Settings.Secure.LOCK_SCREEN_WEATHER_ENABLED, defaultValue = 1),
+        customClockActive = getSecureSetting(Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE, defaultValue = 0),
     )
 
     private fun getSystemSetting(setting: String, defaultValue: Int = 0) =
@@ -102,7 +108,7 @@ class WeatherViewController(
         Settings.Secure.getIntForUser(context.contentResolver, setting, defaultValue, UserHandle.USER_CURRENT) != 0
 
     private fun applyWeatherSettings(settings: WeatherSettings) {
-        if (!settings.weatherEnabled) {
+        if (!shouldShow(settings)) {
             hideAllViews()
             OmniJawsClient.get().removeObserver(context, this@WeatherViewController)
         } else {
@@ -124,17 +130,17 @@ class WeatherViewController(
         }
     }
 
+    private fun shouldShow(settings: WeatherSettings): Boolean {
+        if (!settings.weatherEnabled) return false
+        if (isCustomClock) return settings.customClockWeather
+        if (!settings.customClockActive && settings.smartspaceWeatherEnabled) return false
+        return !settings.customClockWeather
+    }
+
     private fun updateWeather() {
         val settings = weatherSettingsFlow.value
 
-        if (!settings.weatherEnabled) {
-            hideAllViews()
-            return
-        }
-
-        val shouldShow = if (isCustomClock) settings.customClockWeather
-                         else !settings.customClockWeather
-        if (!shouldShow) {
+        if (!shouldShow(settings)) {
             hideAllViews()
             return
         }
@@ -171,10 +177,7 @@ class WeatherViewController(
     }
 
     private fun applyElementVisibility(settings: WeatherSettings) {
-        val show = settings.weatherEnabled && (
-            if (isCustomClock) settings.customClockWeather
-            else !settings.customClockWeather
-        )
+        val show = shouldShow(settings)
         weatherIcon.visibility = if (show) View.VISIBLE else View.GONE
         // A part can come out empty, like city and condition with both switched off.
         weatherTemp.visibility =
@@ -231,6 +234,8 @@ class WeatherViewController(
         val showWindInfo: Boolean,
         val showHumidityInfo: Boolean,
         val customClockWeather: Boolean,
+        val smartspaceWeatherEnabled: Boolean = false,
+        val customClockActive: Boolean = false,
     )
 
     companion object {

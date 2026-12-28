@@ -20,6 +20,8 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.graphics.Rect
+import android.os.UserHandle
+import android.provider.Settings
 import android.transition.Transition
 import android.transition.TransitionListenerAdapter
 import android.transition.TransitionSet
@@ -479,7 +481,19 @@ class ClockSizeTransition(
 
         override fun mutateTargets(from: Target, to: Target) {
             if (to.view.id == sharedR.id.date_smartspace_view) {
-                to.isVisible = !viewModel.hasCustomWeatherDataDisplay.value || !isLargeClock
+                val customClock =
+                    Settings.Secure.getIntForUser(
+                        to.view.context.contentResolver,
+                        Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE,
+                        0,
+                        UserHandle.USER_CURRENT,
+                    ) != 0
+                val belowLarge =
+                    isLargeClock && viewModel.shouldDateWeatherBeBelowLargeClock.value
+                to.isVisible =
+                    !customClock &&
+                        !belowLarge &&
+                        (!viewModel.hasCustomWeatherDataDisplay.value || !isLargeClock)
                 to.visibility = if (to.isVisible) View.VISIBLE else View.GONE
                 to.alpha = if (to.isVisible) 1f else 0f
             }

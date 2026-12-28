@@ -26,6 +26,8 @@ class FakeKeyguardSmartspaceRepository : KeyguardSmartspaceRepository {
     override val bcSmartspaceVisibility: StateFlow<Int> = _bcSmartspaceVisibility
     private val _isWeatherEnabled = MutableStateFlow(true)
     override val isWeatherEnabled: StateFlow<Boolean> = _isWeatherEnabled
+    private val _isCustomClockEnabled = MutableStateFlow(false)
+    override val isCustomClockEnabled: StateFlow<Boolean> = _isCustomClockEnabled
 
     override fun setBcSmartspaceVisibility(visibility: Int) {
         _bcSmartspaceVisibility.value = visibility
@@ -33,5 +35,9 @@ class FakeKeyguardSmartspaceRepository : KeyguardSmartspaceRepository {
 
     fun setIsWeatherEnabled(isEnabled: Boolean) {
         _isWeatherEnabled.value = isEnabled
+    }
+
+    fun setIsCustomClockEnabled(isEnabled: Boolean) {
+        _isCustomClockEnabled.value = isEnabled
     }
 }
