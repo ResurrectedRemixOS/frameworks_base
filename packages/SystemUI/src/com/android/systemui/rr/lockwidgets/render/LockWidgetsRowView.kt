@@ -228,17 +228,19 @@ constructor(
         }
     }
 
-    private fun stride(): Float = width + 2f * LockWidgetsGeometry.ROW_INSET_DP * density
+    private fun stride(): Float =
+        width - paddingLeft - paddingRight + 2f * LockWidgetsGeometry.ROW_INSET_DP * density
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val natural = (LockWidgetsGeometry.ROW_WIDTH_DP * density).roundToInt()
+        val sides = paddingLeft + paddingRight
+        val natural = (LockWidgetsGeometry.ROW_WIDTH_DP * density).roundToInt() + sides
         val rowWidth =
             when (MeasureSpec.getMode(widthMeasureSpec)) {
                 MeasureSpec.EXACTLY -> MeasureSpec.getSize(widthMeasureSpec)
                 MeasureSpec.AT_MOST -> minOf(natural, MeasureSpec.getSize(widthMeasureSpec))
                 else -> natural
             }
-        resolveFrames(rowWidth)
+        resolveFrames(rowWidth - sides)
         for ((key, tile) in tiles) {
             val frame = frames[key] ?: continue
             tile.measure(
@@ -275,11 +277,11 @@ constructor(
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val rowWidth = r - l
+        val rowWidth = r - l - paddingLeft - paddingRight
         for ((key, tile) in tiles) {
             val frame = frames[key] ?: continue
             val left =
-                (if (isRtl) rowWidth - frame.right else frame.left).roundToInt()
+                paddingLeft + (if (isRtl) rowWidth - frame.right else frame.left).roundToInt()
             val top = frame.top.roundToInt()
             val from = Rect(tile.left, tile.top, tile.right, tile.bottom)
             tile.layout(left, top, left + tile.measuredWidth, top + tile.measuredHeight)

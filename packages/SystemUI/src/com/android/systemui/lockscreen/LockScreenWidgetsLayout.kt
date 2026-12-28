@@ -49,7 +49,7 @@ object LockScreenWidgetsLayout {
     const val ROW_CLOCK_GAP_DP = LockWidgetsGeometry.ROW_CLOCK_GAP_DP
     const val ROW_SENSOR_GAP_DP = LockWidgetsGeometry.ROW_SENSOR_GAP_DP
     const val ROW_NOWBAR_GAP_DP = LockWidgetsGeometry.ROW_NOWBAR_GAP_DP
-    const val MAX_WIDTH_DP = 420f
+    const val MAX_WIDTH_DP = 420f + 2 * ROW_INSET_DP
 
     val smallClock = MutableStateFlow(false)
 

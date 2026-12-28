@@ -107,7 +107,6 @@ constructor(
     override fun applyConstraints(constraintSet: ConstraintSet) {
         if (widgetView == null) return
         val density = context.resources.displayMetrics.density
-        val insetPx = (LockScreenWidgetsLayout.ROW_INSET_DP * density).toInt()
         val endTarget =
             if (
                 !shadeModeInteractor.isFullWidthShade.value &&
@@ -137,15 +136,8 @@ constructor(
                 ConstraintSet.START,
                 ConstraintSet.PARENT_ID,
                 ConstraintSet.START,
-                insetPx,
             )
-            connect(
-                R.id.keyguard_widgets,
-                ConstraintSet.END,
-                endTarget,
-                ConstraintSet.END,
-                insetPx,
-            )
+            connect(R.id.keyguard_widgets, ConstraintSet.END, endTarget, ConstraintSet.END)
 
             if (placeUnderClock) {
                 val anchorCandidates =

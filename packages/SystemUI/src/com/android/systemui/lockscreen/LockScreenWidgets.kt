@@ -62,6 +62,12 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) :
     private var blurActive = false
     private var onBurnInVisibilityChangedListener: ((Boolean) -> Unit)? = null
 
+    init {
+        val side =
+            (LockScreenWidgetsLayout.ROW_INSET_DP * resources.displayMetrics.density).toInt()
+        setPadding(side, 0, side, 0)
+    }
+
     private val showsOnAod: Boolean
         get() =
             settings.enabled &&
