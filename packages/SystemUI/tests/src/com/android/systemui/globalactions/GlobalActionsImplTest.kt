@@ -20,6 +20,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
 import com.android.systemui.kosmos.Kosmos
+import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.shade.ShadeController
 import com.android.systemui.statusbar.commandQueue
 import com.android.systemui.statusbar.policy.deviceProvisionedController
@@ -48,6 +49,7 @@ class GlobalActionsImplTest : SysuiTestCase() {
                 kosmos.deviceProvisionedController,
                 shadeController,
                 mock<ShutdownUi>(),
+                mock<ActivityStarter>(),
             )
     }
 

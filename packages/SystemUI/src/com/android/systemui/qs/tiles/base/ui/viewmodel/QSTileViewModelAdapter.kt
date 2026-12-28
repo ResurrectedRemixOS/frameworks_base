@@ -25,6 +25,7 @@ import com.android.systemui.animation.Expandable
 import com.android.systemui.common.shared.model.Icon
 import com.android.systemui.dagger.qualifiers.MainImmediate
 import com.android.systemui.dagger.qualifiers.UiBackground
+import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.plugins.qs.QSTile
 import com.android.systemui.plugins.qs.TileDetailsViewModel
 import com.android.systemui.qs.QSHost
@@ -35,6 +36,7 @@ import com.android.systemui.qs.tiles.base.shared.model.QSTileConfig
 import com.android.systemui.qs.tiles.base.shared.model.QSTileState
 import com.android.systemui.qs.tiles.base.shared.model.QSTileUIConfig
 import com.android.systemui.qs.tiles.base.shared.model.QSTileUserAction
+import com.android.systemui.rr.SecureLockscreen
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -60,6 +62,7 @@ constructor(
     private val qsHost: QSHost,
     @Assisted private val qsTileViewModel: QSTileViewModel,
     @UiBackground private val uiBgDispatcher: CoroutineDispatcher,
+    private val activityStarter: ActivityStarter,
 ) : QSTile, Dumpable {
 
     private val context
@@ -136,19 +139,33 @@ constructor(
 
     override fun click(expandable: Expandable?) {
         if (isActionSupported(QSTileState.UserAction.CLICK)) {
-            qsTileViewModel.onActionPerformed(QSTileUserAction.Click(expandable))
+            runUnlockedIfNeeded {
+                qsTileViewModel.onActionPerformed(QSTileUserAction.Click(expandable))
+            }
         }
     }
 
     override fun secondaryClick(expandable: Expandable?) {
         if (isActionSupported(QSTileState.UserAction.TOGGLE_CLICK)) {
-            qsTileViewModel.onActionPerformed(QSTileUserAction.ToggleClick(expandable))
+            runUnlockedIfNeeded {
+                qsTileViewModel.onActionPerformed(QSTileUserAction.ToggleClick(expandable))
+            }
         }
     }
 
     override fun longClick(expandable: Expandable?) {
         if (isActionSupported(QSTileState.UserAction.LONG_CLICK)) {
-            qsTileViewModel.onActionPerformed(QSTileUserAction.LongClick(expandable))
+            runUnlockedIfNeeded {
+                qsTileViewModel.onActionPerformed(QSTileUserAction.LongClick(expandable))
+            }
+        }
+    }
+
+    private fun runUnlockedIfNeeded(action: () -> Unit) {
+        if (SecureLockscreen.tileNeedsUnlock(context, getTileSpec())) {
+            activityStarter.postQSRunnableDismissingKeyguard { action() }
+        } else {
+            action()
         }
     }
 

@@ -18,7 +18,9 @@ import static android.app.StatusBarManager.DISABLE2_GLOBAL_ACTIONS;
 
 import android.content.Context;
 
+import com.android.systemui.plugins.ActivityStarter;
 import com.android.systemui.plugins.GlobalActions;
+import com.android.systemui.rr.SecureLockscreen;
 import com.android.systemui.shade.ShadeController;
 import com.android.systemui.statusbar.CommandQueue;
 import com.android.systemui.statusbar.policy.DeviceProvisionedController;
@@ -35,6 +37,7 @@ public class GlobalActionsImpl implements GlobalActions, CommandQueue.Callbacks 
     private final GlobalActionsDialogLite mGlobalActionsDialog;
     private boolean mDisabled;
     private ShutdownUi mShutdownUi;
+    private final ActivityStarter mActivityStarter;
     private ShadeController mShadeController;
 
     @Inject
@@ -43,7 +46,8 @@ public class GlobalActionsImpl implements GlobalActions, CommandQueue.Callbacks 
             KeyguardStateController keyguardStateController,
             DeviceProvisionedController deviceProvisionedController,
             ShadeController shadeController,
-            ShutdownUi shutdownUi) {
+            ShutdownUi shutdownUi,
+            ActivityStarter activityStarter) {
         mContext = context;
         mGlobalActionsDialog = globalActionsDialog;
         mKeyguardStateController = keyguardStateController;
@@ -52,6 +56,7 @@ public class GlobalActionsImpl implements GlobalActions, CommandQueue.Callbacks 
         mCommandQueue.addCallback(this);
         mShutdownUi = shutdownUi;
         mShadeController = shadeController;
+        mActivityStarter = activityStarter;
     }
 
     @Override
@@ -62,7 +67,7 @@ public class GlobalActionsImpl implements GlobalActions, CommandQueue.Callbacks 
 
     @Override
     public void showOrHideGlobalActions(GlobalActionsManager manager) {
-        if (mDisabled) return;
+        if (mDisabled || showAfterUnlock(manager)) return;
         mGlobalActionsDialog.showOrHideDialog(mKeyguardStateController.isShowing(),
                 mDeviceProvisionedController.isDeviceProvisioned(), null /* view */,
                 mContext.getDisplayId());
@@ -70,10 +75,23 @@ public class GlobalActionsImpl implements GlobalActions, CommandQueue.Callbacks 
 
     @Override
     public void showGlobalActions(GlobalActionsManager manager) {
-        if (mDisabled) return;
+        if (mDisabled || showAfterUnlock(manager)) return;
         mGlobalActionsDialog.showDialog(mKeyguardStateController.isShowing(),
                 mDeviceProvisionedController.isDeviceProvisioned(), null /* view */,
                 mContext.getDisplayId());
+    }
+
+    // Report the menu as shown, or the framework shows its own after five seconds
+    private boolean showAfterUnlock(GlobalActionsManager manager) {
+        if (!SecureLockscreen.powerMenuNeedsUnlock(mContext)) return false;
+        manager.onGlobalActionsShown();
+        mActivityStarter.dismissKeyguardThenExecute(() -> {
+            mGlobalActionsDialog.showDialog(false /* keyguardShowing */,
+                    mDeviceProvisionedController.isDeviceProvisioned(), null /* view */,
+                    mContext.getDisplayId());
+            return false;
+        }, manager::onGlobalActionsHidden, true /* afterKeyguardGone */);
+        return true;
     }
 
     @Override

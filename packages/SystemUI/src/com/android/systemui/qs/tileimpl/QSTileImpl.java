@@ -69,6 +69,7 @@ import com.android.systemui.qs.QSEvent;
 import com.android.systemui.qs.QSHost;
 import com.android.systemui.qs.QsEventLogger;
 import com.android.systemui.qs.logging.QSLogger;
+import com.android.systemui.rr.SecureLockscreen;
 
 import java.io.PrintWriter;
 import java.util.Objects;
@@ -302,7 +303,8 @@ public abstract class QSTileImpl<TState extends State> implements QSTile, Lifecy
         mQSLogger.logTileClick(mTileSpec, mStatusBarStateController.getState(), mState.state,
                 eventId);
         if (!mFalsingManager.isFalseTap(FalsingManager.LOW_PENALTY)) {
-            mHandler.obtainMessage(H.CLICK, eventId, 0, expandable).sendToTarget();
+            runUnlockedIfNeeded(() ->
+                    mHandler.obtainMessage(H.CLICK, eventId, 0, expandable).sendToTarget());
         }
     }
 
@@ -317,7 +319,8 @@ public abstract class QSTileImpl<TState extends State> implements QSTile, Lifecy
         mQSLogger.logTileSecondaryClick(mTileSpec, mStatusBarStateController.getState(),
                 mState.state, eventId);
         if (!mFalsingManager.isFalseTap(FalsingManager.LOW_PENALTY)) {
-            mHandler.obtainMessage(H.SECONDARY_CLICK, eventId, 0, expandable).sendToTarget();
+            runUnlockedIfNeeded(() -> mHandler.obtainMessage(
+                    H.SECONDARY_CLICK, eventId, 0, expandable).sendToTarget());
         }
     }
 
@@ -332,7 +335,16 @@ public abstract class QSTileImpl<TState extends State> implements QSTile, Lifecy
         mQSLogger.logTileLongClick(mTileSpec, mStatusBarStateController.getState(), mState.state,
                 eventId);
         if (!mFalsingManager.isFalseLongTap(FalsingManager.LOW_PENALTY)) {
-            mHandler.obtainMessage(H.LONG_CLICK, eventId, 0, expandable).sendToTarget();
+            runUnlockedIfNeeded(() ->
+                    mHandler.obtainMessage(H.LONG_CLICK, eventId, 0, expandable).sendToTarget());
+        }
+    }
+
+    private void runUnlockedIfNeeded(Runnable action) {
+        if (SecureLockscreen.tileNeedsUnlock(mContext, mTileSpec)) {
+            mActivityStarter.postQSRunnableDismissingKeyguard(action);
+        } else {
+            action.run();
         }
     }
 
