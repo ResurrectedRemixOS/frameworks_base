@@ -1133,25 +1133,6 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
         return a;
     }
 
-    /** Keep selected ordinary window transitions together in the RR-aware handler. */
-    boolean hasSelectedRrWindowTransition(TransitionInfo info) {
-        if (getSelectedRrHomeTransition(info) != null) return true;
-        if (!canApplyRrWindowAnimation(info)) return false;
-        final int type = getTransitionTypeFromInfo(info);
-        final boolean opening = TransitionUtil.isOpeningType(type);
-        if (!TransitionUtil.isOpenOrCloseMode(type) || RrAnimationStyle.style(mContext,
-                RrAnimationStyle.windowKey(opening), UserHandle.USER_CURRENT)
-                == RrAnimationStyle.DEFAULT) return false;
-        boolean hasEligible = false;
-        for (TransitionInfo.Change change : info.getChanges()) {
-            if (isRrAppChange(info, change)) {
-                if (!isRrAppOption(change)) return false;
-                hasEligible = true;
-            }
-        }
-        return hasEligible;
-    }
-
     private boolean canApplyRrWindowAnimation(TransitionInfo info) {
         return !RrHomeTransition.hasHomeParticipant(info)
                 && mTransitionAnimationScaleSetting != 0f

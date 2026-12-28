@@ -408,8 +408,6 @@ public class Transitions implements RemoteCallable<Transitions>,
             mMixpatcher.overridePrePlanner(mMixpatchLegacyPrePlanner);
             mActivityPlanner = new ActivityPlanner(context, pool,
                     displayController, displayInsetsController, mainExecutor, animExecutor);
-            mActivityPlanner.setRrWindowOverride(
-                    mDefaultTransitionHandler::hasSelectedRrWindowTransition);
 
             addPlanner(mMixpatchLegacyPlanner);
             addPlanner(mActivityPlanner);
