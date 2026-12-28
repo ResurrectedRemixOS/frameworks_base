@@ -59,7 +59,6 @@ final class RrPixelDissolve extends AlphaAnimation {
     private RuntimeShader mMask;
     private boolean mClosed;
     private boolean mFailed;
-    private boolean mReportedFirstFrame;
     private RrSurfaceCaptureGate mCaptureGate;
     private RrSurfaceResolution.Plan mResolution;
     private final RrSurfaceResolution.FrameStats mFrameStats =
@@ -73,10 +72,6 @@ final class RrPixelDissolve extends AlphaAnimation {
         mAccent = accent;
         setInterpolator(new LinearInterpolator());
         setDuration(RrAnimationStyle.duration(RrAnimationStyle.WINDOW_DURATION_MS, speed));
-    }
-
-    boolean isEntering() {
-        return mEnter;
     }
 
     void prepare(SurfaceControl leash, SurfaceControl root, Rect crop, Point offset, int maskLayer,
@@ -95,10 +90,6 @@ final class RrPixelDissolve extends AlphaAnimation {
         final boolean highQuality = !lowMemory
                 && Build.VERSION.MEDIA_PERFORMANCE_CLASS >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
         mResolution = RrSurfaceResolution.choose(displayId, mStyle, w, h, lowMemory, highQuality);
-        Log.i(TAG, "Preparing: style=" + mStyle + " entering=" + mEnter
-                + " size=" + w + "x" + h + " duration=" + animator.getDuration()
-                + " render=" + mResolution.width + "x" + mResolution.height
-                + " qualityLevel=" + mResolution.level + " highQuality=" + highQuality);
         mCaptureGate = new RrSurfaceCaptureGate(animationExecutor, MAX_CAPTURE_PREPARE_MS,
                 () -> markFailure("capture deadline expired"));
         animator.addListener(new AnimatorListenerAdapter() {
@@ -142,8 +133,6 @@ final class RrPixelDissolve extends AlphaAnimation {
         if (mClosed || mFailed || mSurface != null) return;
         final int attempt = mCaptureAttempts.begin();
         if (attempt == 0) return;
-        Log.i(TAG, "Capture request: style=" + mStyle + " entering=" + mEnter
-                + " attempt=" + attempt);
         final int result;
         try {
             // Never request secure/protected pixels or capture the display itself.
@@ -285,7 +274,6 @@ final class RrPixelDissolve extends AlphaAnimation {
             fail("mask preparation failed");
             return;
         }
-        Log.i(TAG, "Mask ready: style=" + mStyle + " entering=" + mEnter);
         mCaptureGate.ready();
     }
 
@@ -313,10 +301,6 @@ final class RrPixelDissolve extends AlphaAnimation {
             mFrameStats.sample(frameStart, drawTime,
                     Choreographer.getInstance().getFrameIntervalNanos());
             transaction.show(mOverlay);
-            if (!mReportedFirstFrame && progress > 0f) {
-                mReportedFirstFrame = true;
-                Log.i(TAG, "Playing mask: style=" + mStyle + " entering=" + mEnter);
-            }
             return 0f;
         } catch (RuntimeException e) {
             transaction.hide(mOverlay);
@@ -353,11 +337,7 @@ final class RrPixelDissolve extends AlphaAnimation {
         if (mClosed) return;
         mClosed = true;
         if (completed && mPlaybackCompleted && !mFailed && mResolution != null) {
-            final int nextLevel = mResolution.report(mFrameStats);
-            Log.i(TAG, "Render quality: style=" + mStyle + " render="
-                    + mResolution.width + "x" + mResolution.height
-                    + " slow=" + mFrameStats.slow + "/" + mFrameStats.samples
-                    + " level=" + mResolution.level + " nextLevel=" + nextLevel);
+            mResolution.report(mFrameStats);
         }
         if (mCaptureGate != null) mCaptureGate.close();
         if (mSurface != null) mSurface.release();

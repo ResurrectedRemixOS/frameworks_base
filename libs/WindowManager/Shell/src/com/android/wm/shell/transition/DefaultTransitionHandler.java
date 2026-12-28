@@ -93,7 +93,6 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.UserHandle;
 import android.util.ArrayMap;
-import android.util.Log;
 import android.view.SurfaceControl;
 import android.view.WindowManager;
 import android.view.animation.Animation;
@@ -676,9 +675,6 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
                                 : null);
                 if (a instanceof RrPixelDissolve pixels && !mRotator.isRotated(change)
                         && (isTask || isActivity)) {
-                    Log.i("RrPixelDissolve", "Selected surface effect: appear="
-                            + (rrHome != null ? rrHome.opening : TransitionUtil.isOpeningType(type))
-                            + " entering=" + pixels.isEntering() + " mode=" + mode);
                     // A mask must not depend on its live source's relative Z/visibility.
                     // In particular, the previous forward-destructive layer (2 * count + 1)
                     // could tie the new page for topmost Z and hide the whole effect.
@@ -695,14 +691,9 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
                         // ordering inside an unrelated parent task/display hierarchy.
                         startTransaction.setLayer(change.getLeash(), foregroundLayer);
                     }
-                    Log.i("RrPixelDissolve", "Compositing: foreground=" + foregroundLayer
-                            + " mask=" + maskLayer + " wrapped=" + wrapped
-                            + " participant=" + i + "/" + count);
                     pixels.prepare(change.getLeash(), effectParent, clipRect, animRelOffset,
                             maskLayer, change.getEndDisplayId(), startTransaction,
                             finishTransaction, winAnim.getAnimator(), mAnimExecutor);
-                } else if (a instanceof RrPixelDissolve) {
-                    Log.i("RrPixelDissolve", "Using window fade: rotated or non-app change");
                 } else if (a instanceof RrPixelDissolve.Backdrop) {
                     // The opposite page must already be visible when holes appear in the mask,
                     // including during the capture gate. Never wait for its first animation tick.
@@ -1247,27 +1238,10 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
         final int style = RrAnimationStyle.style(mContext,
                 RrAnimationStyle.windowKey(opening), UserHandle.USER_CURRENT);
         if (style == RrAnimationStyle.DEFAULT) return null;
-        final boolean eligibleTransition = canApplyRrWindowAnimation(info) && !isDreamTransition;
-        final boolean eligibleChange = isRrAppChange(info, change);
-        final boolean eligibleOption = eligibleChange && isRrAppOption(change);
-        if (!eligibleTransition || !eligibleOption) {
-            if (RrAnimationStyle.isSurfaceStyle(style)
-                    && (change.getTaskInfo() != null || change.getActivityComponent() != null)) {
-                Log.i("RrPixelDissolve", "Skipped surface effect: style=" + style
-                        + " appear=" + opening + " mode=" + change.getMode()
-                        + " transition=" + eligibleTransition + " change=" + eligibleChange
-                        + " options=" + eligibleOption);
-            }
-            return null;
-        }
+        if (!canApplyRrWindowAnimation(info) || isDreamTransition
+                || !isRrAppChange(info, change) || !isRrAppOption(change)) return null;
         for (TransitionInfo.Change other : info.getChanges()) {
-            if (isRrAppChange(info, other) && !isRrAppOption(other)) {
-                if (RrAnimationStyle.isSurfaceStyle(style)) {
-                    Log.i("RrPixelDissolve", "Skipped surface effect: app-owned animation"
-                            + " style=" + style + " appear=" + opening);
-                }
-                return null;
-            }
+            if (isRrAppChange(info, other) && !isRrAppOption(other)) return null;
         }
         final int speed = RrAnimationStyle.speed(mContext,
                 RrAnimationStyle.WINDOW_SPEED, UserHandle.USER_CURRENT);
