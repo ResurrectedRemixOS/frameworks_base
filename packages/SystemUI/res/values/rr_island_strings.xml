@@ -59,4 +59,8 @@
     <string name="rr_island_dnd_off">Off</string>
     <string name="rr_island_clipboard">Copied</string>
     <string name="rr_island_clipboard_sensitive">Sensitive content copied</string>
+    <string name="rr_island_otp_label">Verification code</string>
+    <string name="rr_island_otp_copy">Copy</string>
+    <string name="rr_island_otp_copied">Copied</string>
+    <string name="rr_island_otp_copy_cd">Copy code <xliff:g id="code" example="482910">%1$s</xliff:g></string>
 </resources>

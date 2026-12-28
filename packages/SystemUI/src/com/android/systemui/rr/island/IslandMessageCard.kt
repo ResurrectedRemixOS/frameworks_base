@@ -19,9 +19,11 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextWatcher
 import android.text.format.DateUtils
+import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -46,6 +48,10 @@ class MessageCard : IslandCard() {
     private var appIcon: ImageView? = null
     private var app: TextView? = null
     private lateinit var bubbles: LinearLayout
+    private lateinit var otpBar: LinearLayout
+    private lateinit var otpValue: TextView
+    private lateinit var otpCopy: CardButton
+    private lateinit var otpChips: CardFlow
     private lateinit var bigPicture: ImageView
     private lateinit var chips: CardFlow
     private lateinit var reply: LinearLayout
@@ -54,7 +60,12 @@ class MessageCard : IslandCard() {
     /** New when the card opened; opening it clears the island's own count. */
     private var unread = 0
     private var shownMessages: List<Any>? = null
+    private var shownOtpCodes: List<String>? = null
+    private var selectedOtp: String? = null
     private var shownChips: List<String>? = null
+    private val resetCopied = Runnable {
+        if (::otpCopy.isInitialized) showCopyIdle()
+    }
 
     override fun build(item: IslandItem): View {
         unread = item.unread
@@ -81,6 +92,44 @@ class MessageCard : IslandCard() {
 
         bubbles = stack(12f)
         column.addView(bubbles, LinearLayout.LayoutParams(-1, -2))
+
+        otpBar = row(10f).apply {
+            setPadding(dp(14f * padScale), dp(10f * padScale), dp(10f * padScale), dp(10f * padScale))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18f).toFloat()
+                setColor(OTP_SURFACE)
+                setStroke(dp(1f), OTP_RIM)
+            }
+            visibility = View.GONE
+        }
+        val otpTexts = stack(2f)
+        val otpLabel = text(11f, 600, color = OTP_LABEL, role = IslandTextRole.SECONDARY).apply {
+            text = context.getString(R.string.rr_island_otp_label)
+        }
+        otpValue = text(20f, 800, color = OTP_TEXT, role = IslandTextRole.TIMER).apply {
+            fontFeatureSettings = "tnum"
+            letterSpacing = 0.08f
+            setTextIsSelectable(true)
+            highlightColor = OTP_SELECT_BG
+            setOnFocusChangeListener { _, focused -> window.setSelectionFocusable(focused) }
+            setOnClickListener { selectedOtp?.let(::copySelectedOtp) }
+        }
+        otpTexts.addView(otpLabel)
+        otpTexts.addView(otpValue)
+        otpBar.addView(otpTexts, LinearLayout.LayoutParams(0, -2, 1f))
+        otpCopy = button(
+            context.getString(R.string.rr_island_otp_copy),
+            CardGlyphs.clipboard,
+            fill = OTP_BUTTON,
+            tint = Color.WHITE,
+            showLabel = true,
+        ) { selectedOtp?.let(::copySelectedOtp) }
+        otpBar.addView(otpCopy, LinearLayout.LayoutParams(-2, dp(38f)))
+        column.addView(otpBar, LinearLayout.LayoutParams(-1, -2))
+
+        otpChips = CardFlow(context, dp(8f)).apply { visibility = View.GONE }
+        column.addView(otpChips, LinearLayout.LayoutParams(-1, -2))
+
         bigPicture = picture(round = false, corner = 14f).apply {
             adjustViewBounds = true
             maxHeight = dp(160f)
@@ -153,6 +202,7 @@ class MessageCard : IslandCard() {
         }
         if (old == null || old.packageName != item.packageName || old.at != item.at) bindApp(item)
         bindBubbles(item)
+        bindOtp(item)
         val pic = if (item.sensitive) null else item.bigPicture
         if (pic != null) {
             bigPicture.setImageBitmap(pic)
@@ -168,6 +218,8 @@ class MessageCard : IslandCard() {
 
     override fun onClose() {
         box.onFocusChangeListener = null
+        if (::otpCopy.isInitialized) otpCopy.removeCallbacks(resetCopied)
+        window.setSelectionFocusable(false)
     }
 
     /** "Messages · now", when the strip beside the camera doesn't say it. */
@@ -193,15 +245,16 @@ class MessageCard : IslandCard() {
         val list = item.messages.ifEmpty {
             item.text?.let { listOf(IslandMessage("", it, 0L)) } ?: emptyList()
         }
-        val sig = list.map { "${it.time}:${it.sender}:${it.text}" }
+        val sig = list.map { "${it.time}:${it.sender}:${it.text}:${item.sensitive}:${item.otpCodes.isNotEmpty()}" }
         if (sig == shownMessages) return
         shownMessages = sig
         bubbles.removeAllViews()
         // About three quarters of the card's width.
         val room = context.resources.displayMetrics.widthPixels - 2 * (dp(10f) + sidePadPx)
+        val hasOtp = !item.sensitive && item.otpCodes.isNotEmpty()
         list.forEachIndexed { i, m ->
-            val bubble = text(15f, color = if (i == list.lastIndex) TEXT else SOFT, lines = 4,
-                role = IslandTextRole.SECONDARY).apply {
+            val bubble = text(15f, color = if (i == list.lastIndex) TEXT else SOFT,
+                lines = if (hasOtp) 6 else 4, role = IslandTextRole.SECONDARY).apply {
                 maxWidth = (room * 0.78f).toInt()
                 setLineSpacing(0f, 1.12f)
                 setPadding(dp(14f * padScale), dp(10f * padScale), dp(14f * padScale), dp(10f * padScale))
@@ -212,18 +265,122 @@ class MessageCard : IslandCard() {
                     cornerRadii = if (m.fromUser) floatArrayOf(r, r, r, r, s, s, r, r)
                         else floatArrayOf(r, r, r, r, r, r, s, s)
                 }
-                text = if (item.group && !m.fromUser && !m.sender.isNullOrEmpty()) {
-                    SpannableStringBuilder().append(m.sender, StyleSpan(Typeface.BOLD),
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE).append('\n').append(m.text)
-                } else {
-                    m.text
+                if (!item.sensitive) {
+                    setTextIsSelectable(true)
+                    highlightColor = OTP_SELECT_BG
+                    setOnFocusChangeListener { _, focused -> window.setSelectionFocusable(focused) }
                 }
+                text = formatBubbleText(item, m)
             }
             bubbles.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
                 gravity = if (m.fromUser) Gravity.END else Gravity.START
             })
         }
         bubbles.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun formatBubbleText(item: IslandItem, m: IslandMessage): CharSequence {
+        val builder = SpannableStringBuilder()
+        var bodyStart = 0
+        if (item.group && !m.fromUser && !m.sender.isNullOrEmpty()) {
+            builder.append(m.sender, StyleSpan(Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            builder.append('\n')
+            bodyStart = builder.length
+        }
+        builder.append(m.text)
+        if (!item.sensitive && !m.fromUser && item.otpCodes.isNotEmpty()) {
+            for (match in IslandOtpParser.findMatches(m.text)) {
+                val start = bodyStart + match.start
+                val end = bodyStart + match.end
+                if (start in 0..builder.length && end in start..builder.length) {
+                    builder.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builder.setSpan(ForegroundColorSpan(OTP_TEXT), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
+        return builder
+    }
+
+    /** 1-tap verification code copy bar and multi-code selector chips. */
+    private fun bindOtp(item: IslandItem) {
+        val codes = if (item.sensitive) emptyList() else item.otpCodes
+        if (codes.isEmpty()) {
+            shownOtpCodes = emptyList()
+            selectedOtp = null
+            otpBar.visibility = View.GONE
+            otpChips.visibility = View.GONE
+            return
+        }
+        if (selectedOtp == null || selectedOtp !in codes) {
+            selectedOtp = codes.first()
+        }
+        val active = selectedOtp!!
+        otpValue.text = IslandOtpParser.formatForDisplay(active)
+        otpCopy.contentDescription = context.getString(R.string.rr_island_otp_copy_cd, active)
+        otpBar.visibility = View.VISIBLE
+        if (codes != shownOtpCodes) {
+            shownOtpCodes = codes
+            rebuildOtpChips(codes)
+        }
+    }
+
+    private fun rebuildOtpChips(codes: List<String>) {
+        otpChips.removeAllViews()
+        if (codes.size <= 1) {
+            otpChips.visibility = View.GONE
+            return
+        }
+        for (code in codes) {
+            val isSelected = code == selectedOtp
+            otpChips.addView(otpChip(code, isSelected) {
+                selectedOtp = code
+                otpValue.text = IslandOtpParser.formatForDisplay(code)
+                otpCopy.contentDescription = context.getString(R.string.rr_island_otp_copy_cd, code)
+                rebuildOtpChips(codes)
+                copySelectedOtp(code)
+            })
+        }
+        otpChips.visibility = View.VISIBLE
+    }
+
+    private fun otpChip(code: String, selected: Boolean, onClick: () -> Unit): View =
+        text(13f, 700, if (selected) OTP_TEXT else TEXT, role = IslandTextRole.TIMER).apply {
+            fontFeatureSettings = "tnum"
+            text = IslandOtpParser.formatForDisplay(code)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12f), 0, dp(12f), 0)
+            layoutParams = ViewGroup.LayoutParams(-2, dp(32f))
+            val shape = GradientDrawable().apply {
+                cornerRadius = dp(16f).toFloat()
+                if (selected) {
+                    setColor(OTP_SURFACE)
+                    setStroke(dp(1.5f), OTP_RIM)
+                } else {
+                    setColor(BUTTON)
+                }
+            }
+            val mask = GradientDrawable().apply {
+                cornerRadius = dp(16f).toFloat()
+                setColor(Color.WHITE)
+            }
+            background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), shape, mask)
+            setOnClickListener { onClick() }
+        }
+
+    private fun copySelectedOtp(code: String) {
+        if (!window.repository.copyOtp(code)) return
+        otpCopy.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        otpCopy.removeCallbacks(resetCopied)
+        otpCopy.fill = GREEN
+        otpCopy.tint = Color.WHITE
+        otpCopy.set(context.getString(R.string.rr_island_otp_copied), CardGlyphs.check, true)
+        otpCopy.postDelayed(resetCopied, OTP_COPIED_MS)
+    }
+
+    private fun showCopyIdle() {
+        otpCopy.fill = OTP_BUTTON
+        otpCopy.tint = Color.WHITE
+        otpCopy.set(context.getString(R.string.rr_island_otp_copy), CardGlyphs.clipboard, true)
     }
 
     /** The app's quick replies, then Mark as read when it has one. */
@@ -312,5 +469,12 @@ class MessageCard : IslandCard() {
         const val CHIP_RIM = 0x8060A5FA.toInt()
         const val HINT = 0xFF8F7F83.toInt()
         const val OWN = 0xFF173A6B.toInt()
+        const val OTP_TEXT = 0xFF6EE7B7.toInt()
+        const val OTP_LABEL = 0xFFA7F3D0.toInt()
+        const val OTP_SURFACE = 0x2610B981
+        const val OTP_RIM = 0x6634D399
+        const val OTP_BUTTON = 0xFF059669.toInt()
+        const val OTP_SELECT_BG = 0x5534D399
+        const val OTP_COPIED_MS = 1800L
     }
 }

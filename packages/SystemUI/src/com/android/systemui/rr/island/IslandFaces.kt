@@ -134,10 +134,24 @@ class IslandFaces(context: Context) {
     /** The sender and the preview first, then the app and how many are new. */
     private fun message(item: IslandItem, description: String): IslandFace {
         val color = item.color
+        // Respect both screen-share redaction (sensitive) and hidden previews (text == null).
+        val otp = if (item.sensitive || item.text == null) null else item.primaryOtp
+        val otpDisplay = otp?.let(IslandOtpParser::formatForDisplay)
         if (item.photoPhase && !item.sensitive) {
+            val trailText = otpDisplay ?: item.text
             return IslandFace(item.key, color, lead = photoLead(item), image = item.photo,
-                title = item.title, trail = text(item.text), text = item.text, textRole = IslandTextRole.SECONDARY,
-                textColor = IslandRenderer.blend(color, Color.WHITE, 0.55f), description = description)
+                title = item.title, trail = text(trailText), text = trailText,
+                textRole = if (otpDisplay != null) IslandTextRole.TIMER else IslandTextRole.SECONDARY,
+                textColor = if (otpDisplay != null) OTP_TEXT else IslandRenderer.blend(color, Color.WHITE, 0.55f),
+                description = description)
+        }
+        if (otpDisplay != null) {
+            return IslandFace(item.key, color,
+                lead = if (item.appIcon != null) IslandFace.LEAD_APP else IslandFace.LEAD_TILE,
+                glyph = IslandGlyphs.MESSAGE, drawable = item.appIcon,
+                trail = IslandFace.TRAIL_TEXT, text = otpDisplay,
+                textRole = IslandTextRole.TIMER, textColor = OTP_TEXT,
+                description = description)
         }
         return IslandFace(item.key, color,
             lead = if (item.appIcon != null) IslandFace.LEAD_APP else IslandFace.LEAD_TILE,
@@ -194,5 +208,6 @@ class IslandFaces(context: Context) {
         private const val VPN_TEXT = 0xFF93C5FD.toInt()
         private const val NOW_PLAYING_TEXT = 0xFFC4B5FD.toInt()
         private const val CAST_TEXT = 0xFF7DD3FC.toInt()
+        private const val OTP_TEXT = 0xFF6EE7B7.toInt()
     }
 }

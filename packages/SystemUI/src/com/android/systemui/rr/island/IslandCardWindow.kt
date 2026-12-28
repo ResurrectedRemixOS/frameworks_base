@@ -31,6 +31,7 @@ import android.widget.AbsSeekBar
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.dynamicanimation.animation.FloatValueHolder
@@ -160,6 +161,7 @@ class IslandCardWindow private constructor(
     private var removed = false
     private var acted = false
     private var imeActive = false
+    private var selectionActive = false
     private val back = OnBackInvokedCallback { close() }
     private val drawn = Runnable {
         if (!closing && !removed && root.isAttachedToWindow) repository.shownCard(key)
@@ -376,7 +378,29 @@ class IslandCardWindow private constructor(
         if (focusable) cancelAutoCollapse() else scheduleAutoCollapse()
         val bits = WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        val flags = if (focusable) lp.flags and bits.inv() else (lp.flags and bits.inv()) or focusFlags
+        val flags = when {
+            focusable -> lp.flags and bits.inv()
+            selectionActive -> (lp.flags and bits.inv()) or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            else -> (lp.flags and bits.inv()) or focusFlags
+        }
+        if (flags == lp.flags || !root.isAttachedToWindow) return
+        lp.flags = flags
+        windowManager.updateViewLayout(root, lp)
+    }
+
+    /** Keeps the card focusable (without IME) and pauses auto-collapse while selecting text. */
+    fun setSelectionFocusable(active: Boolean) {
+        if (selectionActive == active) return
+        selectionActive = active
+        if (active) cancelAutoCollapse() else scheduleAutoCollapse()
+        if (imeActive) return
+        val bits = WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        val flags = if (active) {
+            (lp.flags and bits.inv()) or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+        } else {
+            (lp.flags and bits.inv()) or focusFlags
+        }
         if (flags == lp.flags || !root.isAttachedToWindow) return
         lp.flags = flags
         windowManager.updateViewLayout(root, lp)
@@ -386,7 +410,10 @@ class IslandCardWindow private constructor(
         card.removeCallbacks(autoCollapse)
         if (!shown || closing || removed || repository.settings.keepExpanded) return
         val sec = repository.settings.cardTimeoutSec
-        if (sec <= 0 || imeActive || card.isInteracting() || card.findFocus() is EditText) return
+        if (sec <= 0 || imeActive || selectionActive || card.isInteracting() ||
+            card.findFocus() is EditText || card.hasActiveTextSelection()) {
+            return
+        }
         card.postDelayed(autoCollapse, sec * 1000L)
     }
 
@@ -1671,6 +1698,20 @@ class IslandCardWindow private constructor(
             velocity = null
         }
 
+        fun hasActiveTextSelection(): Boolean =
+            ::activeView.isInitialized && hasSelectionIn(activeView)
+
+        private fun hasSelectionIn(v: View): Boolean {
+            if (v.visibility != VISIBLE || v === incomingView) return false
+            if (v is TextView && v.isTextSelectable && v.hasSelection()) return true
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    if (hasSelectionIn(v.getChildAt(i))) return true
+                }
+            }
+            return false
+        }
+
         private fun hitsProtectedChild(v: View, rawX: Float, rawY: Float): Boolean {
             if (v.visibility != VISIBLE || v === incomingView) return false
             if (v is SeekLine) {
@@ -1683,11 +1724,17 @@ class IslandCardWindow private constructor(
             }
             val isSlider = v is AbsSeekBar || v is TorchSlider
             val isFocusedInput = v is EditText && v.isFocused
+            val isSelectableText = v is TextView && v.isTextSelectable && (v.hasSelection() || v.isFocused)
             val isHorizScroll = v.canScrollHorizontally(-1) || v.canScrollHorizontally(1)
-            if (isSlider || isFocusedInput || isHorizScroll) {
+            if (isSlider || isFocusedInput || isSelectableText || isHorizScroll) {
                 v.getLocationOnScreen(hitLoc)
-                val vPad = if (v is AbsSeekBar) 6f * density else 0f
-                if (rawX >= hitLoc[0] && rawX <= hitLoc[0] + v.width &&
+                val vPad = when {
+                    isSelectableText -> 24f * density
+                    v is AbsSeekBar -> 6f * density
+                    else -> 0f
+                }
+                val hPad = if (isSelectableText) 16f * density else 0f
+                if (rawX >= hitLoc[0] - hPad && rawX <= hitLoc[0] + v.width + hPad &&
                     rawY >= hitLoc[1] - vPad && rawY <= hitLoc[1] + v.height + vPad) {
                     return true
                 }
@@ -1706,7 +1753,8 @@ class IslandCardWindow private constructor(
             originX = e.rawX
             originY = e.rawY
             dragAxis = AXIS_NONE
-            protectedChild = ::activeView.isInitialized && hitsProtectedChild(activeView, e.rawX, e.rawY)
+            protectedChild = ::activeView.isInitialized &&
+                (hasSelectionIn(activeView) || hitsProtectedChild(activeView, e.rawX, e.rawY))
             recycleVelocity()
             trackMovement(e)
             if (!protectedChild && !dismissThrowing) {

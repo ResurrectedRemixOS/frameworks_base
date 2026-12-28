@@ -419,6 +419,7 @@ internal object CardGlyphs {
     val lowBattery: Path? get() = IslandGlyphs.path(IslandGlyphs.LOW_BATTERY)
     val dnd: Path? get() = IslandGlyphs.path(IslandGlyphs.DND)
     val clipboard: Path? get() = IslandGlyphs.path(IslandGlyphs.CLIPBOARD)
+    val check: Path? get() = IslandGlyphs.path(IslandGlyphs.CHECK)
 
     fun of(item: IslandItem): Path? = IslandGlyphs.path(when (item.kind) {
         IslandKind.INCOMING_CALL, IslandKind.CALL -> IslandGlyphs.PHONE

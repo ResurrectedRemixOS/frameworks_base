@@ -157,6 +157,8 @@ class IslandItem(
     val markAsRead: IslandAction? = null,
     /** The conversation's last messages, oldest first. */
     val messages: List<IslandMessage> = emptyList(),
+    /** Verification / OTP codes detected in this notification (newest first), empty when sensitive. */
+    val otpCodes: List<String> = emptyList(),
     val group: Boolean = false,
     /** Up to three of the notification's own actions. */
     val actions: List<IslandAction> = emptyList(),
@@ -201,6 +203,9 @@ class IslandItem(
             else -> kind.rank
         }
     val smartReplies: List<CharSequence> get() = reply?.choices ?: emptyList()
+
+    /** The newest detected OTP / verification code, or null. */
+    val primaryOtp: String? get() = otpCodes.firstOrNull()
 
     /** Up to two initials of [title], for a call or message without a photo. */
     val initials: String

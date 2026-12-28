@@ -11,6 +11,7 @@ import android.app.RemoteInput
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
@@ -36,6 +37,7 @@ import android.media.session.PlaybackState
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.RemoteException
 import android.os.SystemClock
@@ -329,6 +331,7 @@ constructor(
     private var clipboardPreview: String? = null
     private var clipboardSensitive = false
     private var clipboardAt = 0L
+    private var islandCopySuppressUntil = 0L
     private val budsSeen = HashMap<String, Long>()
     private val budsWatched = HashMap<String, CachedBluetoothDevice>()
     private val budsMeta = HashMap<String, IslandBudMeta>()
@@ -451,6 +454,9 @@ constructor(
 
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
         if (!clipboardListening || !settings.shows(IslandSettings.ID_CLIPBOARD)) {
+            return@OnPrimaryClipChangedListener
+        }
+        if (SystemClock.elapsedRealtime() < islandCopySuppressUntil) {
             return@OnPrimaryClipChangedListener
         }
         val cm = context.getSystemService(ClipboardManager::class.java)
@@ -1337,6 +1343,25 @@ constructor(
         notifications.markRead(item.key)
         recompute()
         return true
+    }
+
+    /** Copies [code] as sensitive clipboard data without triggering a duplicate clipboard toast. */
+    fun copyOtp(code: String): Boolean {
+        if (code.isEmpty()) return false
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return false
+        val clip = ClipData.newPlainText(
+            context.getString(R.string.rr_island_otp_label),
+            code,
+        ).apply {
+            description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        islandCopySuppressUntil = SystemClock.elapsedRealtime() + ISLAND_COPY_SUPPRESS_MS
+        return runCatching {
+            cm.setPrimaryClip(clip)
+            true
+        }.getOrDefault(false)
     }
 
     fun stopScreenRecording() {
@@ -2773,6 +2798,8 @@ constructor(
         private const val TORCH_SETTLE_MS = 800L
         /** A biometric unlock that waits longer than this on the lock screen isn't shown. */
         private const val UNLOCK_PENDING_MS = 10_000L
+        /** Ignore our own clipboard listener echo right after copying an OTP from the island. */
+        private const val ISLAND_COPY_SUPPRESS_MS = 1500L
         /** The made-up conversation's reply, sent to no one. */
         private const val FAKE_REPLY = "com.android.systemui.rr.island.FAKE_REPLY"
 

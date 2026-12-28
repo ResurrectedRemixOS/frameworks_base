@@ -88,6 +88,7 @@ class IslandNotifications(
         var freshAt = 0L
         var pillAt = 0L
         var seenAt = 0L
+        var isOtp = false
     }
 
     private inner class Download(val key: String, var sbn: StatusBarNotification) {
@@ -159,17 +160,16 @@ class IslandNotifications(
                 if (replacesHeadsUp(entry)) entry.setInterruption()
                 changed = true
             }
-            if (repo.settings.allPopups) {
-                for (p in popups.values) {
-                    val entry = p.entry
-                    if (p.freshAt >= p.seenAt || now - p.seenAt > RANKING_MS ||
-                        entry.hasInterrupted() || !wouldShowPopup(entry)) {
-                        continue
-                    }
-                    p.freshAt = now
-                    if (replacesPopupHeadsUp(entry)) entry.setInterruption()
-                    changed = true
+            for (p in popups.values) {
+                if (!repo.settings.allPopups && !p.isOtp) continue
+                val entry = p.entry
+                if (p.freshAt >= p.seenAt || now - p.seenAt > RANKING_MS ||
+                    entry.hasInterrupted() || !wouldShowPopup(entry)) {
+                    continue
                 }
+                p.freshAt = now
+                if (replacesPopupHeadsUp(entry)) entry.setInterruption()
+                changed = true
             }
             if (changed) repo.recompute()
         }
@@ -354,9 +354,9 @@ class IslandNotifications(
         }
         if (settings.shows(IslandSettings.ID_MESSAGES)) {
             conversations.values.mapNotNullTo(out) { message(it, now, wake) }
-            if (settings.allPopups) {
-                popups.values.mapNotNullTo(out) { popup(it, now, wake) }
-            }
+            popups.values
+                .filter { settings.allPopups || it.isOtp }
+                .mapNotNullTo(out) { popup(it, now, wake) }
         }
         if (settings.shows(IslandSettings.ID_DOWNLOADS) && downloads.isNotEmpty()) {
             // A Live Update says it better, and the Now Bar's own kinds win their keys.
@@ -398,13 +398,16 @@ class IslandNotifications(
         return hasMessageSlot(entry.key)
     }
 
-    /** True while the island shows a general pop-up notification instead of its heads-up. */
+    /** True while the island shows a general or OTP pop-up notification instead of its heads-up. */
     fun replacesPopupHeadsUp(entry: NotificationEntry): Boolean {
         val settings = repo.settings
-        if (!settings.allPopups || !settings.shows(IslandSettings.ID_MESSAGES) || !repo.canShowNow) {
+        if (!settings.shows(IslandSettings.ID_MESSAGES) || !repo.canShowNow) {
             return false
         }
         if (!isPopupCandidate(entry) || leaves(entry)) return false
+        if (!settings.allPopups && !(settings.messagesPopup && isOtpPopup(entry))) {
+            return false
+        }
         if (System.currentTimeMillis() - entry.sbn.postTime >= FRESH_POST_MS) return false
         return hasMessageSlot(entry.key)
     }
@@ -475,7 +478,7 @@ class IslandNotifications(
                     isConversation(entry) -> forget(key, keep = conversations) or
                         updateConversation(entry, source, added, scan = !publish)
                     isDownload(entry) -> forget(key, keep = downloads) or updateDownload(entry)
-                    repo.settings.allPopups && isPopupCandidate(entry) ->
+                    isPopupCandidate(entry) && (repo.settings.allPopups || isOtpPopup(entry)) ->
                         forget(key, keep = popups) or updatePopup(entry, added, scan = !publish)
                     else -> forget(key)
                 }
@@ -937,12 +940,6 @@ class IslandNotifications(
 
     private fun message(c: Conversation, now: Long, wake: (Long) -> Unit): IslandItem? {
         val key = c.entry.key
-        // A message that waited behind a call or a transient gets its full time once it leads.
-        val shown = c.freshAt > 0L && c.pillAt >= c.freshAt
-        val foldAt = (if (shown) c.pillAt else c.freshAt) + MESSAGE_MS
-        val fresh = c.freshAt > 0L && now < foldAt
-        if (!fresh && key !in repo.openCards) return null
-        if (fresh) wake(foldAt)
         val entry = c.entry
         val sbn = entry.sbn
         val n = sbn.notification
@@ -957,8 +954,23 @@ class IslandNotifications(
         val conversation = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
         val name = (if (group) conversation ?: sender?.name else sender?.name ?: conversation)
             ?: extras.getCharSequence(Notification.EXTRA_TITLE)
-        val said = newest?.text ?: extras.getCharSequence(Notification.EXTRA_TEXT)
+        val said = newest?.text
+            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+            ?: extras.getCharSequence(Notification.EXTRA_TEXT)
         val preview = if (group && sender?.name != null && said != null) "${sender.name}: $said" else said
+        val cardMsgs = if (sensitive) emptyList() else cardMessages(all, user)
+        val otpCodes = if (sensitive) {
+            emptyList()
+        } else {
+            IslandOtpParser.extractFromMessage(name, said, cardMsgs)
+        }
+        // A message that waited behind a call or a transient gets its full time once it leads.
+        val timeout = if (otpCodes.isNotEmpty()) OTP_MS else MESSAGE_MS
+        val shown = c.freshAt > 0L && c.pillAt >= c.freshAt
+        val foldAt = (if (shown) c.pillAt else c.freshAt) + timeout
+        val fresh = c.freshAt > 0L && now < foldAt
+        if (!fresh && key !in repo.openCards) return null
+        if (fresh) wake(foldAt)
         val photoFirst = settings.photoFirst && !sensitive && fresh
         val photoUntil = if (photoFirst && shown) c.pillAt + PHOTO_MS else 0L
         if (photoUntil > now) wake(photoUntil)
@@ -981,7 +993,8 @@ class IslandNotifications(
             sensitive = sensitive,
             reply = if (sensitive) null else replyOf(entry),
             markAsRead = read?.let(::action),
-            messages = if (sensitive) emptyList() else cardMessages(all, user),
+            messages = cardMsgs,
+            otpCodes = otpCodes,
             group = group,
             bigPicture = if (sensitive) null else bigPictureOf(entry),
             actions = if (sensitive) {
@@ -1086,20 +1099,42 @@ class IslandNotifications(
         return true
     }
 
+    private fun otpCodesForPopup(entry: NotificationEntry): List<String> {
+        val extras = entry.sbn.notification.extras
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)
+        val big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)
+        val sub = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)
+        val direct = IslandOtpParser.extract(big, text, title, sub)
+        if (direct.isNotEmpty()) return direct
+        val body = big ?: text
+        return if (!title.isNullOrBlank() && !body.isNullOrBlank()) {
+            IslandOtpParser.extract("$title: $body")
+        } else {
+            emptyList()
+        }
+    }
+
+    private fun isOtpPopup(entry: NotificationEntry): Boolean =
+        !sensitive(entry) && otpCodesForPopup(entry).isNotEmpty()
+
     private fun updatePopup(entry: NotificationEntry, added: Boolean, scan: Boolean): Boolean {
         val n = entry.sbn.notification
         val fresh = !scan && (added || !entry.hasInterrupted() ||
             n.flags and Notification.FLAG_ONLY_ALERT_ONCE == 0) && wouldShowPopup(entry)
         val now = SystemClock.elapsedRealtime()
+        val otp = isOtpPopup(entry)
         val p = popups[entry.key]
         if (p == null) {
             popups[entry.key] = Popup(entry).also {
                 it.seenAt = now
+                it.isOtp = otp
                 if (fresh) it.freshAt = now
             }
         } else {
             p.entry = entry
             p.seenAt = now
+            p.isOtp = otp
             if (fresh) p.freshAt = now
         }
         if (fresh && replacesPopupHeadsUp(entry)) entry.setInterruption()
@@ -1111,11 +1146,6 @@ class IslandNotifications(
 
     private fun popup(p: Popup, now: Long, wake: (Long) -> Unit): IslandItem? {
         val key = p.entry.key
-        val shown = p.freshAt > 0L && p.pillAt >= p.freshAt
-        val foldAt = (if (shown) p.pillAt else p.freshAt) + MESSAGE_MS
-        val fresh = p.freshAt > 0L && now < foldAt
-        if (!fresh && key !in repo.openCards) return null
-        if (fresh) wake(foldAt)
         val entry = p.entry
         val sbn = entry.sbn
         val n = sbn.notification
@@ -1126,6 +1156,13 @@ class IslandNotifications(
             ?: repo.appLabel(sbn.packageName) ?: ""
         val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)
+        val otpCodes = if (sensitive) emptyList() else otpCodesForPopup(entry)
+        val timeout = if (otpCodes.isNotEmpty()) OTP_MS else MESSAGE_MS
+        val shown = p.freshAt > 0L && p.pillAt >= p.freshAt
+        val foldAt = (if (shown) p.pillAt else p.freshAt) + timeout
+        val fresh = p.freshAt > 0L && now < foldAt
+        if (!fresh && key !in repo.openCards) return null
+        if (fresh) wake(foldAt)
         val photoFirst = settings.photoFirst && !sensitive && fresh
         val photoUntil = if (photoFirst && shown) p.pillAt + PHOTO_MS else 0L
         if (photoUntil > now) wake(photoUntil)
@@ -1142,6 +1179,7 @@ class IslandNotifications(
             photoPhase = photoFirst && (!shown || now < photoUntil),
             photoUntil = photoUntil,
             sensitive = sensitive,
+            otpCodes = otpCodes,
             bigPicture = if (sensitive) null else bigPictureOf(entry),
             actions = if (sensitive) {
                 emptyList()
@@ -1244,6 +1282,8 @@ class IslandNotifications(
         const val PHOTO_MS = 3000L
         /** A conversation folds away this long after its last new message. */
         const val MESSAGE_MS = 6000L
+        /** An OTP notification stays longer in the pill so the user can read or tap to copy. */
+        const val OTP_MS = 18_000L
         /** Older posts are read back, not new: at start, or after System UI restarts. */
         private const val FRESH_POST_MS = 10_000L
         /** HeadsUpCoordinator's window for a ranking update to make a post pop up. */
