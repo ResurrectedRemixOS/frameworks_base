@@ -459,6 +459,16 @@ constructor(
         }
     }
 
+    override fun postQSRunnableAfterKeyguardGone(runnable: Runnable) {
+        postOnUiThread {
+            statusBarStateController.setLeaveOpenOnKeyguardHide(true)
+            activityStarterInternal.executeRunnableDismissingKeyguard(
+                runnable = { postOnUiThread(runnable = runnable) },
+                afterKeyguardGone = true,
+            )
+        }
+    }
+
     override fun shouldAnimateLaunch(isActivityIntent: Boolean): Boolean {
         return activityStarterInternal.shouldAnimateLaunch(isActivityIntent)
     }

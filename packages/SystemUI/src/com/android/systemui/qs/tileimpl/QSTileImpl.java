@@ -342,7 +342,7 @@ public abstract class QSTileImpl<TState extends State> implements QSTile, Lifecy
 
     private void runUnlockedIfNeeded(Runnable action) {
         if (SecureLockscreen.tileNeedsUnlock(mContext, mTileSpec)) {
-            mActivityStarter.postQSRunnableDismissingKeyguard(action);
+            mActivityStarter.postQSRunnableAfterKeyguardGone(action);
         } else {
             action.run();
         }

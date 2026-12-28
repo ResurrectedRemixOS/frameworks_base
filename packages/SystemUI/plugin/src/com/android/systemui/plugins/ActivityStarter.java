@@ -160,6 +160,8 @@ public interface ActivityStarter {
 
     void postQSRunnableDismissingKeyguard(Runnable runnable);
 
+    void postQSRunnableAfterKeyguardGone(Runnable runnable);
+
     void dismissKeyguardThenExecute(OnDismissAction action, @Nullable Runnable cancel,
             boolean afterKeyguardGone);
 

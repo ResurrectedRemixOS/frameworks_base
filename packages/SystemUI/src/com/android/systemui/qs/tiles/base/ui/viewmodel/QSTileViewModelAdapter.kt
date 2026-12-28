@@ -163,7 +163,7 @@ constructor(
 
     private fun runUnlockedIfNeeded(action: () -> Unit) {
         if (SecureLockscreen.tileNeedsUnlock(context, getTileSpec())) {
-            activityStarter.postQSRunnableDismissingKeyguard { action() }
+            activityStarter.postQSRunnableAfterKeyguardGone { action() }
         } else {
             action()
         }
