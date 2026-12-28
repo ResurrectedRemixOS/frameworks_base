@@ -17,9 +17,12 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.database.ContentObserver;
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Color;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
+import android.graphics.Shader;
 import android.os.Handler;
 import android.os.PowerManager;
 import android.os.UserHandle;
@@ -82,6 +85,8 @@ public final class RrAnimationStyle {
 
     private static final String[] KEYS = {ENABLED, WINDOW, WINDOW_EXIT, WINDOW_SPEED, TOAST_IN,
             TOAST_OUT, TOAST_SPEED, POWER_IN, POWER_OUT, POWER_SPEED, POWER_ACTION};
+
+    private static final RuntimeShader[] sMasks = new RuntimeShader[TIME_ECHO + 1];
 
     private static volatile int[] sWatched;
 
@@ -226,7 +231,7 @@ public final class RrAnimationStyle {
     /** Shared by the Shell window effect and the Remixer preview. Visibility 0..1.
      * A stable cell order makes opening the exact reverse of closing.
      */
-    public static android.graphics.RuntimeShader pixelMask() {
+    private static android.graphics.RuntimeShader pixelMask() {
         return new android.graphics.RuntimeShader(
                 "uniform shader page; uniform float2 size; uniform float visibility;"
                 + "half4 main(float2 xy) {"
@@ -243,7 +248,7 @@ public final class RrAnimationStyle {
     }
 
     /** Sample the front and folded back of the same page along a moving curved crease. */
-    public static android.graphics.RuntimeShader liquidPeelMask(int accent) {
+    private static android.graphics.RuntimeShader liquidPeelMask(int accent) {
         android.graphics.RuntimeShader mask = new android.graphics.RuntimeShader(
                 "uniform shader page; "
                 + "uniform float2 size; "
@@ -306,7 +311,7 @@ public final class RrAnimationStyle {
     }
 
     /** Inverse radial mapping keeps the opening and closing paths reversible. */
-    public static android.graphics.RuntimeShader gravityWellMask(int accent) {
+    private static android.graphics.RuntimeShader gravityWellMask(int accent) {
         android.graphics.RuntimeShader mask = new android.graphics.RuntimeShader(
                 "uniform shader page; "
                 + "uniform float2 size; "
@@ -360,7 +365,7 @@ public final class RrAnimationStyle {
     }
 
     /** Refract three page samples along a diagonal and collapse them into an accent beam. */
-    public static android.graphics.RuntimeShader prismShiftMask(int accent) {
+    private static android.graphics.RuntimeShader prismShiftMask(int accent) {
         android.graphics.RuntimeShader mask = new android.graphics.RuntimeShader(
                 "uniform shader page; "
                 + "uniform float2 size; "
@@ -412,7 +417,7 @@ public final class RrAnimationStyle {
     }
 
     /** Project one tile per fragment. The same forty tiles tip in reverse on entry. */
-    public static android.graphics.RuntimeShader dominoMask(int accent) {
+    private static android.graphics.RuntimeShader dominoMask(int accent) {
         android.graphics.RuntimeShader mask = new android.graphics.RuntimeShader(
                 "uniform shader page; "
                 + "uniform float2 size; "
@@ -466,7 +471,7 @@ public final class RrAnimationStyle {
     }
 
     /** Shared liquid contour, edge refraction and accent for Shell and Animation Studio. */
-    public static android.graphics.RuntimeShader inkBleedMask(int accent) {
+    private static android.graphics.RuntimeShader inkBleedMask(int accent) {
         android.graphics.RuntimeShader mask = new android.graphics.RuntimeShader(
                 "uniform shader page; "
                 + "uniform float2 size; "
@@ -530,7 +535,7 @@ public final class RrAnimationStyle {
     }
 
     /** Project the page and three delayed copies from one input, reversing on entry. */
-    public static RuntimeShader timeEchoMask(int accent) {
+    private static RuntimeShader timeEchoMask(int accent) {
         RuntimeShader mask = new RuntimeShader(
                 "uniform shader page; "
                 + "uniform float2 size; "
@@ -708,13 +713,38 @@ public final class RrAnimationStyle {
                 + "}");
     }
 
-    private static RuntimeShader viewMask(View view, int style) {
+    private static final class NoPage {
+        static final Shader SHADER = new BitmapShader(
+                Bitmap.createBitmap(1, 1, Bitmap.Config.ALPHA_8),
+                Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+    }
+
+    public static boolean usesAccent(int style) {
+        return style >= LIQUID_PEEL && style <= TIME_ECHO;
+    }
+
+    public static RuntimeShader obtainMask(int style, int accent) {
+        RuntimeShader mask;
+        synchronized (sMasks) {
+            mask = sMasks[style];
+            sMasks[style] = null;
+        }
+        if (mask == null) return newMask(style, accent);
+        if (usesAccent(style)) mask.setColorUniform("accent", accent);
+        return mask;
+    }
+
+    public static void recycleMask(int style, RuntimeShader mask) {
+        mask.setInputShader("page", NoPage.SHADER);
+        synchronized (sMasks) {
+            sMasks[style] = mask;
+        }
+    }
+
+    private static RuntimeShader newMask(int style, int accent) {
         switch (style) {
             case PIXEL_DISSOLVE: return pixelMask();
             case FRACTURE: return viewFractureMask();
-        }
-        int accent = accent(view.getContext());
-        switch (style) {
             case LIQUID_PEEL: return liquidPeelMask(accent);
             case GRAVITY_WELL: return gravityWellMask(accent);
             case PRISM_SHIFT: return prismShiftMask(accent);
@@ -750,7 +780,10 @@ public final class RrAnimationStyle {
                     return;
                 }
                 try {
-                    if (mMask == null) mMask = viewMask(view, style);
+                    if (mMask == null) {
+                        mMask = obtainMask(style,
+                                usesAccent(style) ? accent(view.getContext()) : 0);
+                    }
                     if (w != mWidth || h != mHeight) {
                         mMask.setFloatUniform("size", w, h);
                         mWidth = w;
@@ -768,7 +801,10 @@ public final class RrAnimationStyle {
             }
 
             private void clear() {
-                if (mMask != null) view.setRenderEffect(null);
+                if (mMask != null) {
+                    view.setRenderEffect(null);
+                    recycleMask(style, mMask);
+                }
                 mMask = null;
                 mWidth = mHeight = 0;
             }

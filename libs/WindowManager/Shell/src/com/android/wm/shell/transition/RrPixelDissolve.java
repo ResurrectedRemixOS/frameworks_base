@@ -237,21 +237,7 @@ final class RrPixelDissolve extends AlphaAnimation {
             if (mStyle == RrAnimationStyle.FRACTURE) {
                 mFracture = new RrFracture(page, mAccent);
             } else {
-                if (mStyle == RrAnimationStyle.TIME_ECHO) {
-                    mMask = RrAnimationStyle.timeEchoMask(mAccent);
-                } else if (mStyle == RrAnimationStyle.INK_BLEED) {
-                    mMask = RrAnimationStyle.inkBleedMask(mAccent);
-                } else if (mStyle == RrAnimationStyle.DOMINO) {
-                    mMask = RrAnimationStyle.dominoMask(mAccent);
-                } else if (mStyle == RrAnimationStyle.PRISM_SHIFT) {
-                    mMask = RrAnimationStyle.prismShiftMask(mAccent);
-                } else if (mStyle == RrAnimationStyle.GRAVITY_WELL) {
-                    mMask = RrAnimationStyle.gravityWellMask(mAccent);
-                } else if (mStyle == RrAnimationStyle.LIQUID_PEEL) {
-                    mMask = RrAnimationStyle.liquidPeelMask(mAccent);
-                } else {
-                    mMask = RrAnimationStyle.pixelMask();
-                }
+                mMask = RrAnimationStyle.obtainMask(mStyle, mAccent);
                 // Keep the authored shader geometry and constants in source pixels even
                 // when its input and render target are smaller.
                 mMask.setFloatUniform("size", mResolution.sourceWidth, mResolution.sourceHeight);
@@ -343,6 +329,7 @@ final class RrPixelDissolve extends AlphaAnimation {
         if (mSurface != null) mSurface.release();
         if (mOverlay != null) mOverlay.release();
         mPaint.setShader(null);
+        if (mMask != null) RrAnimationStyle.recycleMask(mStyle, mMask);
         mMask = null;
         mFracture = null;
         mSurface = null;
