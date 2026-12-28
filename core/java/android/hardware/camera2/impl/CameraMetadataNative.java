@@ -17,6 +17,7 @@
 package android.hardware.camera2.impl;
 
 import android.annotation.NonNull;
+import android.app.ActivityThread;
 import android.compat.annotation.UnsupportedAppUsage;
 import android.graphics.ImageFormat;
 import android.graphics.Point;
@@ -325,6 +326,7 @@ public class CameraMetadataNative implements Parcelable {
     }
 
     private static final String TAG = "CameraMetadataJV";
+    private static final String XIAOMI_CAMERA = "com.android.camera";
     private static final boolean DEBUG = false;
 
     // this should be in sync with HAL_PIXEL_FORMAT_BLOB defined in graphics.h
@@ -536,7 +538,12 @@ public class CameraMetadataNative implements Parcelable {
             return;
         }
 
-        setBase(key, value);
+        try {
+            setBase(key, value);
+        } catch (RuntimeException e) {
+            if (!XIAOMI_CAMERA.equals(ActivityThread.currentPackageName())) throw e;
+            Log.w(TAG, "Skipped " + key.getName() + ": " + e.getMessage());
+        }
     }
 
     public <T> void set(CaptureRequest.Key<T> key, T value) {
@@ -1990,34 +1997,30 @@ public class CameraMetadataNative implements Parcelable {
     // we expect the metadata's properties such as vendor id etc to
     // stay the same and as a result the whole method should be synchronized for safety.
     private synchronized <T> void setBase(Key<T> key, T value) {
-        try {
-            int tag, nativeType;
-            if (key.hasTag()) {
-                tag = key.getTag();
-            } else {
-                tag = nativeGetTagFromKeyLocal(mMetadataPtr, key.getName());
-                key.cacheTag(tag);
-            }
-            if (value == null) {
-                // Erase the entry
-                writeValues(tag, /*src*/null);
-                return;
-            } // else update the entry to a new value
-
-            nativeType = nativeGetTypeFromTagLocal(mMetadataPtr, tag);
-            Marshaler<T> marshaler = getMarshalerForKey(key, nativeType);
-            int size = marshaler.calculateMarshalSize(value);
-
-            // TODO: Optimization. Cache the byte[] and reuse if the size is big enough.
-            byte[] values = new byte[size];
-
-            ByteBuffer buffer = ByteBuffer.wrap(values).order(ByteOrder.nativeOrder());
-            marshaler.marshal(value, buffer);
-
-            writeValues(tag, values);
-        } catch (Exception e) {
-                // Do nothing
+        int tag, nativeType;
+        if (key.hasTag()) {
+            tag = key.getTag();
+        } else {
+            tag = nativeGetTagFromKeyLocal(mMetadataPtr, key.getName());
+            key.cacheTag(tag);
         }
+        if (value == null) {
+            // Erase the entry
+            writeValues(tag, /*src*/null);
+            return;
+        } // else update the entry to a new value
+
+        nativeType = nativeGetTypeFromTagLocal(mMetadataPtr, tag);
+        Marshaler<T> marshaler = getMarshalerForKey(key, nativeType);
+        int size = marshaler.calculateMarshalSize(value);
+
+        // TODO: Optimization. Cache the byte[] and reuse if the size is big enough.
+        byte[] values = new byte[size];
+
+        ByteBuffer buffer = ByteBuffer.wrap(values).order(ByteOrder.nativeOrder());
+        marshaler.marshal(value, buffer);
+
+        writeValues(tag, values);
     }
 
     // Use Command pattern here to avoid lots of expensive if/equals checks in get for overridden
