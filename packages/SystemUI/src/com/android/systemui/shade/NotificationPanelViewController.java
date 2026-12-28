@@ -797,7 +797,7 @@ public final class NotificationPanelViewController implements
             @Override
             public boolean onDoubleTap(MotionEvent e) {
                 if (mPowerManager != null) {
-                    mPowerManager.goToSleep(e.getEventTime());
+                    mPowerManager.goToSleep(mSystemClock.uptimeMillis());
                 }
                 return true;
             }

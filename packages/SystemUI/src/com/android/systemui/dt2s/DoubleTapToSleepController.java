@@ -11,6 +11,7 @@ import android.inputmethodservice.InputMethodService;
 import android.os.Handler;
 import android.os.PowerManager;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Choreographer;
@@ -304,7 +305,7 @@ public final class DoubleTapToSleepController implements CoreStartable, TunerSer
                         if (e.getPointerCount() > 1) return false;
                         if (mFalsingManager.isFalseDoubleTap()) return false;
 
-                        triggerSleep(e.getEventTime());
+                        triggerSleep();
                         return true;
                     }
                 });
@@ -476,10 +477,10 @@ public final class DoubleTapToSleepController implements CoreStartable, TunerSer
         }
     }
 
-    private void triggerSleep(long eventTime) {
+    private void triggerSleep() {
         Log.d(TAG, "DT2S: goToSleep");
         try {
-            mPowerManager.goToSleep(eventTime);
+            mPowerManager.goToSleep(SystemClock.uptimeMillis());
         } catch (SecurityException e) {
             Log.e(TAG, "goToSleep denied — check DEVICE_POWER in privapp-permissions: "
                     + e.getMessage());
