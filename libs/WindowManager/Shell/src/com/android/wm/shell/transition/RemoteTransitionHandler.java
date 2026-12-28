@@ -180,7 +180,9 @@ public class RemoteTransitionHandler implements Transitions.TransitionHandler {
         if (pendingRemote == null) return false;
 
         final RrHomeTransition rrHome = mRrHomeOverride.apply(info);
-        if (rrHome != null && rrHome.isLauncherRemote(pendingRemote)) {
+        if (rrHome != null && rrHome.isLauncherRemote(pendingRemote, explicitlyRequested)) {
+            Log.i(TAG, "RR Home transition #" + info.getDebugId()
+                    + (rrHome.opening ? " opening app" : " returning home"));
             // DefaultTransitionHandler owns the selected effect, including finish/merge.
             // Consume the explicit launch's callback so Quickstep releases taskbar sync and
             // its launch resources. A filter-selected Home remote has not been started.

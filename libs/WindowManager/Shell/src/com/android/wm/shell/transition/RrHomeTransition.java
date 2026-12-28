@@ -27,6 +27,7 @@ import static android.view.WindowManager.TRANSIT_TO_FRONT;
 
 import android.annotation.Nullable;
 import android.app.ActivityManager.RunningTaskInfo;
+import android.content.ComponentName;
 import android.window.RemoteTransition;
 import android.window.TransitionInfo;
 
@@ -75,6 +76,8 @@ final class RrHomeTransition {
         TransitionInfo.Change home = null;
         TransitionInfo.Change app = null;
         for (TransitionInfo.Change change : info.getChanges()) {
+            // A nested activity can own predictive back even when the tasks look ordinary.
+            if (change.hasFlags(TransitionInfo.FLAG_BACK_GESTURE_ANIMATED)) return null;
             // Wallpaper is allowed, but do not capture or animate system surfaces.
             if (change.hasFlags(TransitionInfo.FLAG_IS_DISPLAY
                     | TransitionInfo.FLAG_IS_TASK_DISPLAY_AREA)) return null;
@@ -86,7 +89,6 @@ final class RrHomeTransition {
                     || change.hasFlags(TransitionInfo.FLAG_IN_TASK_WITH_EMBEDDED_ACTIVITY
                             | TransitionInfo.FLAG_IS_VOICE_INTERACTION
                             | TransitionInfo.FLAG_STARTING_WINDOW_TRANSFER_RECIPIENT
-                            | TransitionInfo.FLAG_BACK_GESTURE_ANIMATED
                             | TransitionInfo.FLAG_NO_ANIMATION
                             | TransitionInfo.FLAG_TASK_LAUNCHING_BEHIND
                             | TransitionInfo.FLAG_ALWAYS_ON_TOP)
@@ -127,11 +129,20 @@ final class RrHomeTransition {
                 && options.getCustomActivityTransition(false) == null;
     }
 
-    boolean isLauncherRemote(RemoteTransition remote) {
-        if (remote.getAppThread() == null) return false;
-        // Names are from RR Launcher3's QuickstepTransitionManager. Do not steal unrelated
-        // explicit remote transitions supplied by other apps or specialized Shell handlers.
-        return (opening ? "QuickstepLaunch" : "QuickstepLaunchHome")
-                .equals(remote.getDebugName());
+    boolean isLauncherRemote(RemoteTransition remote, boolean explicitlyRequested) {
+        if (!(opening ? "QuickstepLaunch" : "QuickstepLaunchHome")
+                .equals(remote.getDebugName())) return false;
+        if (remote.getAppThread() != null) return true;
+
+        // Shell can receive Quickstep without an app thread. Never rely on the debug
+        // name alone. Only accept the launcher's normal dispatch path after find()
+        // validated both fullscreen tasks, their options and the gesture exclusions.
+        // Icon launches request a remote directly. Normal returns match the Home filter.
+        if (opening != explicitlyRequested) return false;
+        final RunningTaskInfo task = home.getTaskInfo();
+        if (task == null) return false;
+        final ComponentName launcher = task.topActivity != null
+                ? task.topActivity : task.baseActivity;
+        return launcher != null && "com.android.launcher3".equals(launcher.getPackageName());
     }
 }
