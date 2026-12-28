@@ -12,15 +12,17 @@ import org.junit.Test;
 
 public class RrSurfaceResolutionTest {
     @Test
-    public void capablePhoneKeepsFullQuality() {
+    public void capablePhoneStartsAtFullQualityAndStepsDownWhenSlow() {
         RrSurfaceResolution.Profile profile = new RrSurfaceResolution.Profile(false, true);
         RrSurfaceResolution.Plan plan = profile.plan(1344, 2992);
         assertFalse(plan.isScaled());
         assertEquals(1f, plan.captureScaleX(), 0f);
         assertEquals(1f, plan.captureScaleY(), 0f);
-        assertEquals(0, plan.report(slowFrames()));
-        assertEquals(0, plan.report(slowFrames()));
+        assertEquals(0, plan.report(fastFrames()));
         assertFalse(profile.plan(1344, 2992).isScaled());
+        assertEquals(0, plan.report(slowFrames()));
+        assertEquals(1, plan.report(slowFrames()));
+        assertTrue(profile.plan(1344, 2992).isScaled());
     }
 
     @Test

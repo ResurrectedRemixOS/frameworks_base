@@ -116,9 +116,8 @@ final class RrSurfaceResolution {
         }
 
         synchronized int report(int usedLevel, FrameStats stats) {
-            // A strong hardware capability signal keeps full quality within the safety budget.
             // Ignore short/cancelled samples and stale concurrent transition results.
-            if (mHighQuality || usedLevel != mLevel || stats.samples < 8) return mLevel;
+            if (usedLevel != mLevel || stats.samples < 8) return mLevel;
             if (stats.slow * 3 >= stats.samples) {
                 mFastRuns = 0;
                 if (++mSlowRuns >= 2) {
