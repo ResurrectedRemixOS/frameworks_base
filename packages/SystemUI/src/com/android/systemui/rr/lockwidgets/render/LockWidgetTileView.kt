@@ -62,6 +62,7 @@ constructor(
         private set
     var levelListener: ((LockWidgetSpec, Float, Boolean) -> Unit)? = null
     var partListener: ((LockWidgetSpec, Int) -> Unit)? = null
+    var slides = true
 
     val isSlider: Boolean
         get() = spec.content is LockWidgetContent.Slider
@@ -433,7 +434,7 @@ constructor(
                 if (dragging) {
                     dragTo(event.x, false)
                     return true
-                } else if (isSlider && isClickable) {
+                } else if (slides && isSlider && isClickable) {
                     val dx = event.x - touchX
                     if (abs(dx) > touchSlop && abs(dx) > abs(event.y - touchY)) {
                         startDrag(event)

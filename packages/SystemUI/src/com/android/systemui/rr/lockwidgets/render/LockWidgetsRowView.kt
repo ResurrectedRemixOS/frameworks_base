@@ -58,6 +58,7 @@ constructor(
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val pressDelay = ViewConfiguration.getTapTimeout()
     private val flingSpeed = 300f * density
     private var velocity: VelocityTracker? = null
     private var downX = 0f
@@ -65,6 +66,7 @@ constructor(
     private var dragFrom = 0f
     private var dragging = false
     private var swipeable = false
+    private var slider: LockWidgetTileView? = null
 
     init {
         clipChildren = false
@@ -357,17 +359,9 @@ constructor(
         downX = ev.x
         downY = ev.y
         dragFrom = offset
-        swipeable =
-            interactive &&
-                pageCount > 1 &&
-                tiles.values.none {
-                    it.isSlider &&
-                        it.spec.page == page &&
-                        ev.x >= it.left &&
-                        ev.x < it.right &&
-                        ev.y >= it.top &&
-                        ev.y < it.bottom
-                }
+        slider = tileAt(ev.x, ev.y)?.takeIf { it.isSlider }
+        slider?.slides = pageCount == 1
+        swipeable = interactive && pageCount > 1
         if (swipeable) velocity = VelocityTracker.obtain().also { it.addMovement(ev) }
     }
 
@@ -382,6 +376,16 @@ constructor(
 
     private fun swipeStarts(ev: MotionEvent): Boolean {
         if (!swipeable || dragging) return dragging
+        if (!moved(ev.x, ev.y)) return false
+        slider?.let {
+            slider = null
+            if (movedAt(ev) - ev.downTime >= pressDelay) {
+                it.slides = true
+                swipeable = false
+                endVelocity()
+                return false
+            }
+        }
         val dx = abs(ev.x - downX)
         if (dx <= slop || dx <= abs(ev.y - downY) * 1.2f) return false
         dragging = true
@@ -389,6 +393,17 @@ constructor(
         dragFrom = offset
         parent?.requestDisallowInterceptTouchEvent(true)
         return true
+    }
+
+    private fun moved(x: Float, y: Float): Boolean =
+        abs(x - downX) > slop || abs(y - downY) > slop
+
+    private fun movedAt(ev: MotionEvent): Long {
+        val first =
+            (0 until ev.historySize).firstOrNull {
+                moved(ev.getHistoricalX(it), ev.getHistoricalY(it))
+            }
+        return if (first == null) ev.eventTime else ev.getHistoricalEventTime(first)
     }
 
     private fun release() {
@@ -399,11 +414,14 @@ constructor(
             } ?: 0f
         dragging = false
         endVelocity()
+        val shift = offset - page
         val target =
             when {
                 speed < -flingSpeed -> page + 1
                 speed > flingSpeed -> page - 1
-                else -> offset.roundToInt()
+                shift > TURN -> page + 1
+                shift < -TURN -> page - 1
+                else -> page
             }
         showPage(target, true)
     }
@@ -456,6 +474,7 @@ constructor(
     private companion object {
         const val SETTLE_MS = 320L
         const val MOVE_MS = 260L
+        const val TURN = 0.25f
         val SETTLE = PathInterpolator(0.3f, 0.7f, 0.2f, 1f)
     }
 }
