@@ -164,6 +164,7 @@ class ExpandableNotificationRowBuilder(
                 mBgCoroutineContext,
                 mMainCoroutineContext,
                 context,
+                android.os.Handler(android.os.Looper.getMainLooper()),
             )
 
         mSmartReplyConstants = SmartReplyConstants(context)

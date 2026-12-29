@@ -106,6 +106,7 @@ class IconManagerTest : SysuiTestCase() {
                 bgContext,
                 mainContext,
                 shadeContext,
+                android.os.Handler(android.os.Looper.getMainLooper()),
             )
     }
 

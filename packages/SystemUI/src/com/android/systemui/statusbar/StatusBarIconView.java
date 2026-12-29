@@ -26,6 +26,8 @@ import android.annotation.IntDef;
 import android.app.Notification;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.Resources;
@@ -39,7 +41,6 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.os.Trace;
 import android.os.UserHandle;
-import android.provider.Settings;
 import android.service.notification.StatusBarNotification;
 import android.text.TextUtils;
 import android.util.FloatProperty;
@@ -185,6 +186,7 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     private float mDozeAmount;
     private final NotificationDozeHelper mDozer;
     private boolean mNewIconStyle;
+    private boolean mShowsAppIcon;
 
     public StatusBarIconView(Context context, String slot, StatusBarNotification sbn) {
         this(context, slot, sbn, false);
@@ -446,6 +448,7 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         if (mIcon == null) {
             return false;
         }
+        final boolean showedAppIcon = mShowsAppIcon;
         Drawable drawable;
         try {
             Trace.beginSection("StatusBarIconView#updateDrawable()");
@@ -467,6 +470,10 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         }
         setImageDrawable(drawable);
         mLayoutDirectionForLoadedDrawable = getLayoutDirection();
+        if (showedAppIcon != mShowsAppIcon) {
+            maybeUpdateIconScaleDimens();
+            updateIconColor();
+        }
         return true;
     }
 
@@ -519,19 +526,28 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
 
     @Nullable
     private Drawable loadDrawable(Context context, StatusBarIcon statusBarIcon) {
-        Drawable icon;
-        String pkgName = statusBarIcon.pkg;
-        try {
-            icon = pkgName.contains("systemui") || !mNewIconStyle ?
-                                getIcon(context, statusBarIcon)
-                               : context.getPackageManager().getApplicationIcon(pkgName);
-        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-            icon = getIcon(context, statusBarIcon);
+        mShowsAppIcon = false;
+        if (mNewIconStyle && isNotification() && !mShowsConversation
+                && !statusBarIcon.pkg.contains("systemui")) {
+            final int userId = statusBarIcon.user.getIdentifier();
+            final PackageManager pm = mContext.getPackageManager();
+            try {
+                final ApplicationInfo info = pm.getApplicationInfoAsUser(statusBarIcon.pkg, 0,
+                        userId == UserHandle.USER_ALL ? UserHandle.USER_SYSTEM : userId);
+                final Drawable icon = info.loadUnbadgedIcon(pm);
+                if (icon != null) {
+                    mShowsAppIcon = true;
+                    return icon;
+                }
+            } catch (PackageManager.NameNotFoundException e) {
+                Log.w(TAG, "No app icon for " + statusBarIcon.pkg);
+            }
         }
-        return icon;
+        return loadSmallIcon(context, statusBarIcon);
     }
 
-    private Drawable getIcon(Context context, StatusBarIcon statusBarIcon) {
+    @Nullable
+    private Drawable loadSmallIcon(Context context, StatusBarIcon statusBarIcon) {
         if (statusBarIcon.preloadedIcon != null) {
             Drawable.ConstantState cached = statusBarIcon.preloadedIcon.getConstantState();
             if (cached != null) {
@@ -707,7 +723,7 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
             return;
         }
 
-        if (mCurrentSetColor != NO_COLOR) {
+        if (mCurrentSetColor != NO_COLOR && !mShowsAppIcon) {
             if (mMatrixColorFilter == null) {
                 mMatrix = new float[4 * 5];
                 mMatrixColorFilter = new ColorMatrixColorFilter(mMatrix);

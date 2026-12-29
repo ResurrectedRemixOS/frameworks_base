@@ -34,5 +34,6 @@ val Kosmos.iconManager by
             backgroundCoroutineContext,
             mainCoroutineContext,
             applicationContext,
+            android.os.Handler(android.os.Looper.getMainLooper()),
         )
     }
