@@ -149,6 +149,7 @@ import com.android.systemui.power.domain.interactor.PowerInteractor;
 import com.android.systemui.power.shared.model.WakefulnessModel;
 import com.android.systemui.res.R;
 import com.android.systemui.rr.header.QsHeaderImageController;
+import com.android.systemui.rr.nowbar.NowBarSettings;
 import com.android.systemui.scene.shared.flag.SceneContainerFlag;
 import com.android.systemui.shade.data.repository.FlingInfo;
 import com.android.systemui.shade.data.repository.ShadeDisplaysRepository;
@@ -1228,7 +1229,7 @@ public final class NotificationPanelViewController implements
     private ClockSize computeDesiredClockSizeForSplitShade() {
         // Media is not visible to the user on AOD.
         boolean isMediaVisibleToUser =
-                mMediaDataManager.hasActiveMedia() && !isOnAod();
+                hasMediaOnKeyguard() && !isOnAod();
         if (isMediaVisibleToUser) {
             // When media is visible, it overlaps with the large clock. Use small clock instead.
             return ClockSize.SMALL;
@@ -1277,7 +1278,13 @@ public final class NotificationPanelViewController implements
 
     private boolean hasVisibleNotifications() {
         return mActiveNotificationsInteractor.getAreAnyNotificationsPresentValue()
-                || mMediaDataManager.hasActiveMedia();
+                || hasMediaOnKeyguard();
+    }
+
+    /** RR: with music in the Now Bar there is no player on the lock screen. */
+    private boolean hasMediaOnKeyguard() {
+        return mMediaDataManager.hasActiveMedia()
+                && !NowBarSettings.hidesLockscreenMedia(mView.getContext());
     }
 
     @Override
