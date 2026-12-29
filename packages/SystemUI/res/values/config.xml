@@ -1261,7 +1261,4 @@
     Indicates whether to use the Alerts channel for storage notifications.
     -->
     <bool name="config_storageNotificationsUseAlertsChannel">false</bool>
-
-    <!-- Label voice over NR as Vo5G. Set to false for VoNR lettering. -->
-    <bool name="config_useVo5gIcon">true</bool>
 </resources>

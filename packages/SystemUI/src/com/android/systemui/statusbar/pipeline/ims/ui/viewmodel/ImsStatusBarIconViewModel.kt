@@ -16,7 +16,6 @@
 
 package com.android.systemui.statusbar.pipeline.ims.ui.viewmodel
 
-import android.content.Context
 import android.telephony.SubscriptionManager.INVALID_SIM_SLOT_INDEX
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -25,6 +24,8 @@ import com.android.systemui.common.shared.model.Icon
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.res.R
+import com.android.systemui.rr.statusbar.CallIcons
+import com.android.systemui.shared.settings.data.repository.SystemSettingsRepository
 import com.android.systemui.statusbar.pipeline.ims.data.repository.ImsRepository
 import com.android.systemui.statusbar.pipeline.ims.data.repository.ImsRepositoryStore
 import com.android.systemui.statusbar.pipeline.mobile.data.model.SubscriptionModel
@@ -50,19 +51,15 @@ class VoLteStatusBarIconViewModel
 constructor(
     interactor: MobileIconsInteractor,
     imsRepositoryStore: ImsRepositoryStore,
+    systemSettings: SystemSettingsRepository,
     @Application scope: CoroutineScope,
 ) :
     BaseImsStatusBarIconViewModel(
         interactor = interactor,
         imsRepositoryStore = imsRepositoryStore,
+        systemSettings = systemSettings,
         scope = scope,
-        iconSet =
-            ImsIconSet(
-                single = R.drawable.ic_nk_volte,
-                sim1 = R.drawable.ic_nk_volte1,
-                sim2 = R.drawable.ic_nk_volte2,
-                dual = R.drawable.ic_nk_volte12,
-            ),
+        iconSets = CallIcons.VOLTE,
         contentDescriptionRes = R.string.accessibility_status_bar_volte,
         stateSelector = { it.isVoLteAvailable },
     )
@@ -73,19 +70,15 @@ class VoWifiStatusBarIconViewModel
 constructor(
     interactor: MobileIconsInteractor,
     imsRepositoryStore: ImsRepositoryStore,
+    systemSettings: SystemSettingsRepository,
     @Application scope: CoroutineScope,
 ) :
     BaseImsStatusBarIconViewModel(
         interactor = interactor,
         imsRepositoryStore = imsRepositoryStore,
+        systemSettings = systemSettings,
         scope = scope,
-        iconSet =
-            ImsIconSet(
-                single = R.drawable.ic_nk_vowifi,
-                sim1 = R.drawable.ic_nk_vowifi1,
-                sim2 = R.drawable.ic_nk_vowifi2,
-                dual = R.drawable.ic_nk_vowifi12,
-            ),
+        iconSets = CallIcons.VOWIFI,
         contentDescriptionRes = R.string.accessibility_status_bar_vowifi,
         stateSelector = { it.isVoWifiAvailable },
     )
@@ -94,48 +87,41 @@ constructor(
 class VoNrStatusBarIconViewModel
 @Inject
 constructor(
-    context: Context,
     interactor: MobileIconsInteractor,
     imsRepositoryStore: ImsRepositoryStore,
+    systemSettings: SystemSettingsRepository,
     @Application scope: CoroutineScope,
 ) :
     BaseImsStatusBarIconViewModel(
         interactor = interactor,
         imsRepositoryStore = imsRepositoryStore,
+        systemSettings = systemSettings,
         scope = scope,
-        iconSet =
-            if (context.resources.getBoolean(R.bool.config_useVo5gIcon)) {
-                ImsIconSet(
-                    single = R.drawable.ic_nk_vo5g,
-                    sim1 = R.drawable.ic_nk_vo5g1,
-                    sim2 = R.drawable.ic_nk_vo5g2,
-                    dual = R.drawable.ic_nk_vo5g12,
-                )
-            } else {
-                ImsIconSet(
-                    single = R.drawable.ic_nk_vonr,
-                    sim1 = R.drawable.ic_nk_vonr1,
-                    sim2 = R.drawable.ic_nk_vonr2,
-                    dual = R.drawable.ic_nk_vonr12,
-                )
-            },
-        contentDescriptionRes =
-            if (context.resources.getBoolean(R.bool.config_useVo5gIcon)) R.string.status_bar_vo5g
-            else R.string.accessibility_status_bar_vonr,
+        iconSets = CallIcons.VONR,
+        contentDescriptionRes = R.string.accessibility_status_bar_vonr,
         stateSelector = { it.isVoNrAvailable },
     )
 
 abstract class BaseImsStatusBarIconViewModel(
     interactor: MobileIconsInteractor,
     imsRepositoryStore: ImsRepositoryStore,
+    systemSettings: SystemSettingsRepository,
     scope: CoroutineScope,
-    private val iconSet: ImsIconSet,
+    iconSets: List<ImsIconSet>,
     @StringRes private val contentDescriptionRes: Int,
     private val stateSelector: (ImsRepository) -> StateFlow<Boolean>,
 ) : ImsStatusBarIconViewModel {
     override val icon: StateFlow<Icon?> =
-        interactor.filteredSubscriptions
-            .flatMapLatest { subscriptions ->
+        systemSettings
+            .intSetting(CallIcons.STYLE)
+            .map { iconSets.getOrNull(it - 1) }
+            .distinctUntilChanged()
+            .flatMapLatest { iconSet ->
+                if (iconSet == null) flowOf(null)
+                else interactor.filteredSubscriptions.map { iconSet to it }
+            }
+            .flatMapLatest { shown ->
+                val (iconSet, subscriptions) = shown ?: return@flatMapLatest flowOf(null)
                 if (subscriptions.isEmpty()) {
                     flowOf(null)
                 } else {

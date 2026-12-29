@@ -19,7 +19,8 @@ import java.util.function.Supplier;
 
 public class NetworkIconContainer extends StatusIconContainer {
     private static final List<String> SLOTS =
-            List.of("ethernet", "satellite", "stacked_mobile", "mobile", "wifi", "airplane");
+            List.of("ethernet", "satellite", "vowifi", "volte", "vonr", "stacked_mobile",
+                    "mobile", "wifi", "airplane");
 
     private StatusIconContainer mIcons;
     private StatusBarIconController mController;

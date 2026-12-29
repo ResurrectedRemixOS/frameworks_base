@@ -123,6 +123,9 @@ object StatusBarIconColor {
             context.getString(com.android.internal.R.string.status_bar_wifi) -> WIFI
             context.getString(com.android.internal.R.string.status_bar_mobile),
             context.getString(com.android.internal.R.string.status_bar_stacked_mobile),
+            context.getString(com.android.internal.R.string.status_bar_volte),
+            context.getString(com.android.internal.R.string.status_bar_vowifi),
+            context.getString(com.android.internal.R.string.status_bar_vonr),
             context.getString(com.android.internal.R.string.status_bar_oem_satellite) -> SIGNAL
             else -> OTHER
         }
