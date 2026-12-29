@@ -5,6 +5,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.ActivityManager;
+import android.graphics.BLASTBufferQueue;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
@@ -58,7 +59,10 @@ final class RrPixelDissolve extends AlphaAnimation {
     private final Paint mPaint = new Paint();
     private final RrSurfaceCaptureAttempts mCaptureAttempts = new RrSurfaceCaptureAttempts();
     private SurfaceControl mOverlay;
+    private BLASTBufferQueue mQueue;
     private Surface mSurface;
+    private SurfaceControl.Transaction mFirstMask;
+    private boolean mMaskReady;
     private RuntimeShader mMask;
     private boolean mClosed;
     private boolean mFailed;
@@ -293,14 +297,24 @@ final class RrPixelDissolve extends AlphaAnimation {
                 mMask.setInputShader("page", pageShader);
                 mPaint.setShader(mMask);
             }
-            mSurface = new Surface(mOverlay);
-            // Queue an initial buffer while the overlay is hidden, before hiding the live leash.
+            mQueue = new BLASTBufferQueue(TAG, false);
+            mQueue.update(mOverlay, width, height, PixelFormat.RGBA_8888);
+            mQueue.syncNextTransaction(mask -> executor.execute(() -> onFirstMask(mask)));
+            mSurface = mQueue.createSurface();
             drawMask(mEnter ? 0f : 1f);
         } catch (RuntimeException e) {
             Log.w(TAG, "Cannot prepare mask", e);
             fail("mask preparation failed");
+        }
+    }
+
+    private void onFirstMask(SurfaceControl.Transaction mask) {
+        if (mClosed || mFailed) {
+            mask.close();
             return;
         }
+        mFirstMask = mask;
+        mMaskReady = true;
         mCaptureGate.ready();
     }
 
@@ -313,7 +327,7 @@ final class RrPixelDissolve extends AlphaAnimation {
             transaction.hide(mOverlay);
             return visibility;
         }
-        if (mSurface == null) {
+        if (!mMaskReady) {
             // Never switch from a partially played fade to a late screenshot. Normally
             // the readiness gate prevents playback before the initial mask is queued.
             if (progress > 0f) {
@@ -322,12 +336,18 @@ final class RrPixelDissolve extends AlphaAnimation {
             return visibility;
         }
         try {
-            final long frameStart = System.nanoTime();
-            drawMask(visibility);
-            final long drawTime = System.nanoTime() - frameStart;
-            mFrameStats.sample(frameStart, drawTime,
-                    Choreographer.getInstance().getFrameIntervalNanos());
-            transaction.show(mOverlay);
+            if (mFirstMask != null) {
+                transaction.merge(mFirstMask).show(mOverlay);
+                mFirstMask.close();
+                mFirstMask = null;
+            }
+            if (progress > 0f) {
+                final long frameStart = System.nanoTime();
+                drawMask(visibility);
+                final long drawTime = System.nanoTime() - frameStart;
+                mFrameStats.sample(frameStart, drawTime,
+                        Choreographer.getInstance().getFrameIntervalNanos());
+            }
             return 0f;
         } catch (RuntimeException e) {
             transaction.hide(mOverlay);
@@ -367,13 +387,17 @@ final class RrPixelDissolve extends AlphaAnimation {
             mResolution.report(mFrameStats);
         }
         if (mCaptureGate != null) mCaptureGate.close();
+        if (mFirstMask != null) mFirstMask.close();
         if (mSurface != null) mSurface.release();
+        if (mQueue != null) mQueue.destroy();
         if (mOverlay != null) mOverlay.release();
         mPaint.setShader(null);
         if (mMask != null) RrAnimationStyle.recycleMask(mStyle, mMask);
         mMask = null;
         mFracture = null;
+        mFirstMask = null;
         mSurface = null;
+        mQueue = null;
         mOverlay = null;
     }
 }
