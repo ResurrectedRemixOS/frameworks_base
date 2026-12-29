@@ -8,6 +8,7 @@ import android.app.ActivityManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
@@ -31,13 +32,15 @@ import com.android.internal.policy.RrAnimationStyle;
 import com.android.internal.policy.RrFracture;
 import com.android.wm.shell.common.ShellExecutor;
 
+import java.util.function.ObjIntConsumer;
+
 /** A short-lived, masked copy of the foreground layer. The live leash supplies the fade fallback. */
 final class RrPixelDissolve extends AlphaAnimation {
     private static final String TAG = "RrPixelDissolve";
     // Wait for the first rendered mask, not a fixed number of frames. Preparation is separate
     // from the selected effect duration and cannot stall the transition indefinitely.
     private static final long MAX_CAPTURE_PREPARE_MS = 240;
-    private static final long INCOMING_BUFFER_WAIT_MS = 16;
+    private static final int PAGE_PROBE_SIZE = 16;
     private static final long CAPTURE_RETRY_MS = 24;
 
     /** Marker for the live page behind a surface effect, never used by native animations. */
@@ -111,14 +114,10 @@ final class RrPixelDissolve extends AlphaAnimation {
                 start.setMatrix(mOverlay, mResolution.expandX(), 0f, 0f, mResolution.expandY());
             }
             start.show(leash).setAlpha(leash, mEnter ? 0f : 1f);
-            // Commit the new leash hierarchy before capturing. A newly opening app can
-            // need another frame for its content buffer to latch.
+            // Commit the new leash hierarchy before capturing.
             start.addTransactionCommittedListener(animationExecutor, () -> {
-                if (mClosed || mFailed) return;
                 if (mEnter) {
-                    animationExecutor.executeDelayed(
-                            () -> requestCapture(leash, crop, animationExecutor),
-                            INCOMING_BUFFER_WAIT_MS);
+                    captureWhenShown(leash, crop, animationExecutor);
                 } else {
                     requestCapture(leash, crop, animationExecutor);
                 }
@@ -129,25 +128,67 @@ final class RrPixelDissolve extends AlphaAnimation {
         }
     }
 
+    private int capture(SurfaceControl leash, Rect crop, float scaleX, float scaleY,
+            ShellExecutor executor,
+            ObjIntConsumer<ScreenCaptureInternal.ScreenshotHardwareBuffer> receiver) {
+        // Never request secure/protected pixels or capture the display itself.
+        final var args = new ScreenCaptureInternal.LayerCaptureArgs.Builder(leash)
+                .setChildrenOnly(true)
+                .setSourceCrop(crop)
+                .setFrameScale(scaleX, scaleY)
+                .setSecureContentPolicy(ScreenCaptureParams.SECURE_CONTENT_POLICY_THROW_EXCEPTION)
+                .setProtectedContentPolicy(
+                        ScreenCaptureParams.PROTECTED_CONTENT_POLICY_THROW_EXCEPTION)
+                .build();
+        return ScreenCaptureInternal.captureLayers(args,
+                new ScreenCaptureInternal.ScreenCaptureListener((shot, status) ->
+                        executor.execute(() -> receiver.accept(shot, status))));
+    }
+
+    private void captureWhenShown(SurfaceControl leash, Rect crop, ShellExecutor executor) {
+        if (mClosed || mFailed) return;
+        try {
+            final int result = capture(leash, crop, (PAGE_PROBE_SIZE + .25f) / crop.width(),
+                    (PAGE_PROBE_SIZE + .25f) / crop.height(), executor, (shot, status) -> {
+                        if (isBlank(shot) && status == 0) {
+                            captureWhenShown(leash, crop, executor);
+                        } else {
+                            requestCapture(leash, crop, executor);
+                        }
+                    });
+            if (result != 0) requestCapture(leash, crop, executor);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Capture failed", e);
+            fail("capture exception");
+        }
+    }
+
+    private static boolean isBlank(ScreenCaptureInternal.ScreenshotHardwareBuffer shot) {
+        if (shot == null) return true;
+        try (HardwareBuffer buffer = shot.getHardwareBuffer()) {
+            final Bitmap page = Bitmap.wrapHardwareBuffer(buffer, shot.getColorSpace())
+                    .copy(Bitmap.Config.ARGB_8888, false);
+            final int[] pixels = new int[page.getWidth() * page.getHeight()];
+            page.getPixels(pixels, 0, page.getWidth(), 0, 0, page.getWidth(), page.getHeight());
+            int shown = 0;
+            for (int pixel : pixels) {
+                if (Color.alpha(pixel) != 0) shown++;
+            }
+            return shown * 2 < pixels.length;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     private void requestCapture(SurfaceControl leash, Rect crop, ShellExecutor executor) {
         if (mClosed || mFailed || mSurface != null) return;
         final int attempt = mCaptureAttempts.begin();
         if (attempt == 0) return;
         final int result;
         try {
-            // Never request secure/protected pixels or capture the display itself.
-            final var args = new ScreenCaptureInternal.LayerCaptureArgs.Builder(leash)
-                    .setChildrenOnly(true)
-                    .setSourceCrop(crop)
-                    .setFrameScale(mResolution.captureScaleX(), mResolution.captureScaleY())
-                    .setSecureContentPolicy(ScreenCaptureParams.SECURE_CONTENT_POLICY_THROW_EXCEPTION)
-                    .setProtectedContentPolicy(
-                            ScreenCaptureParams.PROTECTED_CONTENT_POLICY_THROW_EXCEPTION)
-                    .build();
-            result = ScreenCaptureInternal.captureLayers(args,
-                    new ScreenCaptureInternal.ScreenCaptureListener((shot, status) ->
-                            executor.execute(() -> receive(shot, status, attempt,
-                                    leash, crop, executor))));
+            result = capture(leash, crop, mResolution.captureScaleX(),
+                    mResolution.captureScaleY(), executor,
+                    (shot, status) -> receive(shot, status, attempt, leash, crop, executor));
         } catch (RuntimeException e) {
             if (claimCaptureResult(attempt)) {
                 Log.w(TAG, "Capture failed", e);
