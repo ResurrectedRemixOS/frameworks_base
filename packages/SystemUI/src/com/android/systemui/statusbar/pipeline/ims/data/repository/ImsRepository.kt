@@ -292,17 +292,16 @@ private class ImsRepositoryImpl(
         imsMmTelManager: ImsMmTelManager,
         lastVoiceNetworkType: Int?,
     ): ImsAvailabilityState {
-        val isVoNrFromVoiceNetwork =
-            lastVoiceNetworkType == TelephonyManager.NETWORK_TYPE_NR
+        val isVoLteAvailable = queryVoiceAvailability(imsMmTelManager, REGISTRATION_TECH_LTE)
         return ImsAvailabilityState(
-            isVoLteAvailable =
-                queryVoiceAvailability(imsMmTelManager, REGISTRATION_TECH_LTE),
+            isVoLteAvailable = isVoLteAvailable,
             isVoWifiAvailable =
                 queryVoiceAvailability(imsMmTelManager, REGISTRATION_TECH_IWLAN) ||
                     queryVoiceAvailability(imsMmTelManager, REGISTRATION_TECH_CROSS_SIM),
             isVoNrAvailable =
                 queryVoiceAvailability(imsMmTelManager, REGISTRATION_TECH_NR) ||
-                    isVoNrFromVoiceNetwork,
+                    (isVoLteAvailable &&
+                        lastVoiceNetworkType == TelephonyManager.NETWORK_TYPE_NR),
         )
     }
 
