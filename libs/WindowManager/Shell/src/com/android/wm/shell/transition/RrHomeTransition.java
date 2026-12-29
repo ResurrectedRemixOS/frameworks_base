@@ -128,7 +128,6 @@ final class RrHomeTransition {
     }
 
     boolean isLauncherRemote(RemoteTransition remote) {
-        if (remote.getAppThread() == null) return false;
         // Names are from RR Launcher3's QuickstepTransitionManager. Do not steal unrelated
         // explicit remote transitions supplied by other apps or specialized Shell handlers.
         return (opening ? "QuickstepLaunch" : "QuickstepLaunchHome")

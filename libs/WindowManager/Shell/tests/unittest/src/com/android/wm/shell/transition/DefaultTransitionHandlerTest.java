@@ -71,6 +71,7 @@ import android.window.ActivityTransitionInfo;
 import android.window.IRemoteTransition;
 import android.window.RemoteTransition;
 import android.window.TransitionInfo;
+import android.window.TransitionRequestInfo;
 import android.window.WindowContainerToken;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -683,8 +684,10 @@ public class DefaultTransitionHandlerTest extends ShellTestCase {
         assertEquals(homeChange, plan.home);
         IRemoteTransition remote = mock(IRemoteTransition.class);
         IApplicationThread appThread = mock(IApplicationThread.class);
-        assertTrue(plan.isLauncherRemote(new RemoteTransition(remote, appThread,
-                "QuickstepLaunch")));
+        TransitionRequestInfo request = new TransitionRequestInfo(TRANSIT_OPEN,
+                null /* triggerTask */, null /* remoteTransition */);
+        request.setRemoteTransition(new RemoteTransition(remote, appThread, "QuickstepLaunch"));
+        assertTrue(plan.isLauncherRemote(request.getRemoteTransition()));
         assertFalse(plan.isLauncherRemote(new RemoteTransition(remote, appThread,
                 "QuickstepLaunchHome")));
         assertFalse(plan.isLauncherRemote(new RemoteTransition(remote, appThread,
