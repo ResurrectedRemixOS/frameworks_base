@@ -38,12 +38,14 @@ import java.util.concurrent.Executor
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
@@ -259,6 +261,7 @@ private class ImsRepositoryImpl(
                 delay(CALLBACK_REGISTRATION_RETRY_DELAY_MS)
                 true
             }
+            .flowOn(callbackExecutor.asCoroutineDispatcher())
             .stateIn(scope, SharingStarted.WhileSubscribed(), ImsAvailabilityState())
 
     override val isVoLteAvailable: StateFlow<Boolean> =
