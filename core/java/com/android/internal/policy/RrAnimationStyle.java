@@ -280,7 +280,7 @@ public final class RrAnimationStyle {
                 + "        half4 under = page.eval(xy + n*(.019*unit)); "
                 + "        float reflection = exp(-9.*abs(r-.54-.16*sin(3.6*z+6.*t))); "
                 + "        float gloss = .17*reflection + shine + .4*bell(edge*300.) + .09*bell((r-.2)*4.); "
-                + "        half3 tint = mix(accent.rgb, half3(1.), .42); "
+                + "        half3 tint = mix(accent.rgb, half3(1.), .12); "
                 + "        half3 glass = .32*sheet.rgb + sheet.a*(.51*tint + .17*under.rgb); "
                 + "        half3 rgb = glass*(.74+.25*bell((r-.48)*2.6)) + sheet.a*gloss; "
                 + "        return half4(min(rgb, half3(sheet.a)), sheet.a); "
