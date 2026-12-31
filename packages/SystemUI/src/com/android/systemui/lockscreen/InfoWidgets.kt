@@ -689,16 +689,19 @@ internal class StepsWidget(host: LockWidgetHost, private val sensors: SensorMana
     private val sensor = sensors.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
     private val prefs = context.getSharedPreferences("rr_lock_steps", Context.MODE_PRIVATE)
     private var day = prefs.getLong("day", -1L)
-    private var base = prefs.getFloat("base", 0f)
+    private var steps = prefs.getFloat("steps", 0f)
     private var last = prefs.getFloat("last", -1f)
-    private var carried = prefs.getFloat("carried", 0f)
+    private var lastAt = prefs.getLong("at", 0L)
+    private var low = -1f
+    private var following = false
     private var flushed: CompletableDeferred<Unit>? = null
 
     private val listener =
         object : SensorEventListener2 {
             override fun onSensorChanged(event: SensorEvent) {
                 val value = event.values[0]
-                host.launch { count(value) }
+                val at = event.timestamp
+                host.launch { count(value, at) }
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -721,28 +724,37 @@ internal class StepsWidget(host: LockWidgetHost, private val sensors: SensorMana
         }
     }
 
-    private fun count(value: Float) {
+    private fun count(value: Float, at: Long) {
         val today = LocalDate.now().toEpochDay()
-        val rebooted = value < last
         if (today != day) {
-            base = if (last < 0f) value else if (rebooted) 0f else last
-            carried = 0f
             day = today
-        } else if (rebooted) {
-            carried += last - base
-            base = 0f
+            steps = 0f
+            if (!following) last = -1f
         }
-        if (value == last && !rebooted) return
+        following = true
+        if (value < last && (low < 0f || value <= low)) {
+            low = value
+            return
+        }
+        val from = if (value < last) low else last
+        low = -1f
+        if (value == last) return
+        if (from >= 0f && value - from <= mostSteps(at)) steps += value - from
         last = value
+        lastAt = at
         prefs
             .edit()
             .putLong("day", day)
-            .putFloat("base", base)
+            .putFloat("steps", steps)
             .putFloat("last", last)
-            .putFloat("carried", carried)
+            .putLong("at", lastAt)
             .apply()
         changed()
     }
+
+    private fun mostSteps(at: Long): Long =
+        TimeUnit.NANOSECONDS.toSeconds(if (at < lastAt) at else at - lastAt) * STEPS_PER_SECOND +
+            STEPS_AT_ONCE
 
     override suspend fun load() {
         if (sensor == null) return
@@ -766,11 +778,11 @@ internal class StepsWidget(host: LockWidgetHost, private val sensors: SensorMana
             )
         }
         val today = LocalDate.now().toEpochDay() == day
-        val steps = if (today) (carried + last - base).coerceAtLeast(0f).toInt() else 0
+        val count = if (today) steps.toInt() else 0
         val numbers = NumberFormat.getIntegerInstance()
         val goal = host.settings.stepGoal.coerceAtLeast(1)
-        val value = numbers.format(steps)
-        val fraction = steps.toFloat() / goal
+        val value = numbers.format(count)
+        val fraction = count.toFloat() / goal
         return tile(
             size,
             value,
@@ -790,6 +802,8 @@ internal class StepsWidget(host: LockWidgetHost, private val sensors: SensorMana
     private companion object {
         const val BATCH_MICROS = 300_000_000
         const val FLUSH_MILLIS = 400L
+        const val STEPS_PER_SECOND = 5
+        const val STEPS_AT_ONCE = 100
     }
 }
 
