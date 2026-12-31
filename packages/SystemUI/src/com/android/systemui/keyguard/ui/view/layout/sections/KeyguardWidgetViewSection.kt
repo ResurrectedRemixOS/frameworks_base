@@ -217,8 +217,30 @@ constructor(
                         R.id.keyguard_widgets,
                     ),
                 )
+                if (endTarget == ConstraintSet.PARENT_ID) keepIconsAboveWidgets()
             }
         }
+    }
+
+    private fun ConstraintSet.keepIconsAboveWidgets() {
+        val iconsId = R.id.aod_notification_icon_container
+        val icons = getConstraint(iconsId)?.layout ?: return
+        createBarrier(
+            R.id.rr_widgets_icons_bottom,
+            Barrier.BOTTOM,
+            icons.topMargin + icons.mHeight,
+            AodPromotedNotificationSection.viewId,
+        )
+        createBarrier(
+            R.id.rr_widgets_icons_limit,
+            Barrier.TOP,
+            0,
+            R.id.rr_widgets_icons_bottom,
+            R.id.keyguard_widgets,
+        )
+        clear(iconsId, ConstraintSet.TOP)
+        connect(iconsId, ConstraintSet.BOTTOM, R.id.rr_widgets_icons_limit, ConstraintSet.TOP)
+        setGoneMargin(iconsId, ConstraintSet.BOTTOM, 0)
     }
 
     override fun removeViews(constraintLayout: ConstraintLayout) {

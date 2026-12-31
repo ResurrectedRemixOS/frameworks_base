@@ -2,4 +2,6 @@
 <resources>
     <item type="id" name="keyguard_widgets" />
     <item type="id" name="rr_widgets_anchor" />
+    <item type="id" name="rr_widgets_icons_bottom" />
+    <item type="id" name="rr_widgets_icons_limit" />
 </resources>

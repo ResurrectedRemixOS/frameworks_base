@@ -101,6 +101,7 @@ constructor(
         val isFullWidthShade = shadeModeInteractor.isFullWidthShade.value
 
         constraintSet.apply {
+            clear(nicId, BOTTOM)
             connect(nicId, TOP, AodPromotedNotificationSection.viewId, BOTTOM, bottomMargin)
 
             setGoneMargin(nicId, BOTTOM, bottomMargin)
