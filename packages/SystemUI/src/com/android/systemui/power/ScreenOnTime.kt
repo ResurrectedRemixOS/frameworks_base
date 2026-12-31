@@ -28,6 +28,12 @@ object ScreenOnTime {
     /** Settings.System switch for showing it on the lock screen and the battery tile. */
     const val SETTING = "screen_on_time_info"
     private const val MAX_AGE_MS = 60_000L
+    private val SCREEN_ON_BATTERY = BatteryConsumer.Dimensions(
+        BatteryConsumer.POWER_COMPONENT_BASE,
+        BatteryConsumer.PROCESS_STATE_UNSPECIFIED,
+        BatteryConsumer.SCREEN_STATE_ON,
+        BatteryConsumer.POWER_STATE_BATTERY,
+    )
 
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -72,11 +78,15 @@ object ScreenOnTime {
     private fun read(context: Context): Long {
         val manager = context.getSystemService(BatteryStatsManager::class.java) ?: return -1
         return try {
-            val query = BatteryUsageStatsQuery.Builder().setMaxStatsAgeMs(MAX_AGE_MS).build()
+            val query = BatteryUsageStatsQuery.Builder()
+                .setMaxStatsAgeMs(MAX_AGE_MS)
+                .includeScreenStateData()
+                .includePowerStateData()
+                .build()
             manager.getBatteryUsageStats(query).use { stats ->
                 stats.getAggregateBatteryConsumer(
                     BatteryUsageStats.AGGREGATE_BATTERY_CONSUMER_SCOPE_DEVICE
-                ).getUsageDurationMillis(BatteryConsumer.POWER_COMPONENT_SCREEN)
+                ).getUsageDurationMillis(SCREEN_ON_BATTERY)
             }
         } catch (e: RuntimeException) {
             Log.w(TAG, "Couldn't read battery stats", e)
