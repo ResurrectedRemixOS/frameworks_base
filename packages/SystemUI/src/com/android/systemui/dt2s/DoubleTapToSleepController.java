@@ -71,6 +71,7 @@ public final class DoubleTapToSleepController implements CoreStartable, TunerSer
     private static final String TAG = "DT2SController";
     private static final String LAUNCHER_PKG = "com.google.android.apps.nexuslauncher";
     private static final String MONITOR_NAME = "dt2s-monitor";
+    private static final String SHADE_WINDOW = "NotificationShade";
     private static final String DOUBLE_TAP_SLEEP_GESTURE =
             "lineagesystem:" + LineageSettings.System.DOUBLE_TAP_SLEEP_GESTURE;
 
@@ -427,10 +428,12 @@ public final class DoubleTapToSleepController implements CoreStartable, TunerSer
         final int y = Math.round(point[1]);
 
         // The list is ordered from the topmost window down. Trusted overlays are system windows
-        // such as input monitors, which are not what the user is touching.
+        // such as input monitors, which are not what the user is touching. The shade window is the
+        // exception: it is the lockscreen, always-on display and shade, with their own double tap.
         for (WindowInfo window : windows) {
             if (window.displayId != Display.DEFAULT_DISPLAY) continue;
-            if (!window.isVisible || !window.isTouchable || window.isTrustedOverlay) continue;
+            if (!window.isVisible || !window.isTouchable) continue;
+            if (window.isTrustedOverlay && !window.name.contains(SHADE_WINDOW)) continue;
             if (!window.touchableRegion.contains(x, y)) continue;
 
             final boolean launcher = window.name.contains(LAUNCHER_PKG);
